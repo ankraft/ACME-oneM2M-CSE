@@ -10,11 +10,13 @@ from __future__ import annotations
 
 from typing import Generator, Optional, Tuple, TextIO, Callable, TYPE_CHECKING
 import json, time, socket, platform, os, sys, datetime, threading, csv, io, inspect
+from collections import Counter
 from urllib.parse import urlparse
 
 from rich.text import Text
 from rich.table import Table
 from rich.panel import Panel
+from rich.console import Group
 from rich.style import Style
 from rich.pretty import Pretty
 from rich.tree import Tree
@@ -1548,6 +1550,181 @@ skinparam linetype ortho
 			import traceback
 			traceback.print_exc()
 			return None
+
+
+	_pluginStateStyles: dict[str, str] = {
+		'RUNNING':		'green',
+		'PAUSED':		'yellow',
+		'STOPPED':		'yellow',
+		'UNRESOLVED':	'red',
+		'ERROR':		'bold red',
+		'DISABLED':		'dim',
+	}
+	"""	Display styles for plugin states. States not listed here use the default style. """
+
+
+	_systemPluginPrefix = 'acmecse.plugins.'
+	"""	Package prefix of the plugins that are part of the CSE. """
+
+	_userPluginPrefix = 'plugins.'
+	"""	Package prefix of the user-provided plugins, loaded from the "plugins" directory in the base directory. """
+
+
+	def getPluginStatus(self) -> list[JSON]:
+		"""	Get a reduced overview of all plugins and their states, including
+			plugins that are disabled by the configuration.
+
+			Return:
+				A list of dictionaries, one per plugin. System plugins come before
+				user-provided plugins. Within each group, enabled plugins are sorted
+				by name, followed by the disabled plugins.
+		"""
+
+		def _isSystem(name: str) -> bool:
+			return name.startswith(self._systemPluginPrefix)
+
+		def _names(values: frozenset) -> list[str]:
+			# The ALL value is listed first, the rest sorted by name
+			return sorted((v.name for v in values), key=lambda n: (n != 'ALL', n))
+
+		# Collect the triggers (the registered @intercept handlers) of the interceptor plugins
+		triggers: dict[str, list[JSON]] = {}
+		for handler in interceptorManager._registry:
+			triggers.setdefault(interceptorPluginMapping.get(handler.func), []).append({
+				'function': handler.func.__name__,
+				'phase': _names(handler.phase),
+				'operation': _names(handler.operation),
+				'resourceTypes': _names(handler.resource),
+				'priority': handler.priority,
+			})
+
+		result: list[JSON] = [
+			{	'name': p.name,
+				'system': _isSystem(p.name),
+				'state': p.state.name if p.state else 'UNKNOWN',
+				'priority': p.priority,
+				'tags': p.tags or [],
+				'interceptor': isinstance(p.instance, Interceptor),
+				'triggers': sorted(triggers.get(p.name, []), key=lambda t: t['priority']),
+			}
+			for p in pluginManager.plugins.values()
+		]
+		result += [
+			{	'name': name,
+				'system': _isSystem(name),
+				'state': 'DISABLED',
+				'priority': None,
+				'tags': [],
+				'interceptor': False,
+				'triggers': [],
+			}
+			for name in pluginManager.unloadedPlugins
+		]
+		return sorted(result, key=lambda p: (not p['system'], p['state'] == 'DISABLED', p['name'].lower()))
+
+
+	def getPluginStatusRich(self,
+							style: Optional[Style] = Style(),
+							textStyle: Optional[Style] = None) -> Panel:
+		"""	Create and return an overview of the plugins and their states,
+			in separate sections for system and user-provided plugins.
+			The triggers of interceptor plugins are shown in indented lines
+			below the plugin.
+
+			Args:
+				style: Style for the general output.
+				textStyle: Style for the text.
+
+			Return:
+				A rich Panel with the plugin overview and a summary of the states.
+		"""
+		if textStyle is None:
+			textStyle = style
+
+		plugins = self.getPluginStatus()
+		systemPlugins = [ p for p in plugins if p['system'] ]
+		userPlugins = [ p for p in plugins if not p['system'] ]
+		disabledStyle = Style.combine((textStyle, Style(dim=True)))
+
+		def _displayName(p: JSON) -> str:
+			prefix = self._systemPluginPrefix if p['system'] else self._userPluginPrefix
+			return f'  {p["name"].removeprefix(prefix)}'	# indented below the section title
+
+		def _trigger(t: JSON) -> str:
+			# e.g. "PRE_PROCESSING: CREATE, UPDATE on CNT, CIN" or "POST_PROCESSING: ALL on ALL"
+			def _join(names: list[str]) -> str:
+				return 'ALL' if 'ALL' in names else ', '.join(names)
+			return f'{_join([ p.removeprefix("REQUEST_") for p in t["phase"] ])}: {_join(t["operation"])} on {_join(t["resourceTypes"])}'
+
+		# A rich Table cannot span a cell over several columns. Therefore every plugin
+		# is rendered as its own one-row grid with fixed column widths, so that the
+		# columns stay aligned, and the trigger lines can use the full width.
+		nameWidth = max([ len(_displayName(p)) for p in plugins ] + [ len('System Plugins') ])
+		stateWidth = max([ len(p['state']) for p in plugins ] + [ len('State') ])
+
+		def _grid(fullWidth: bool = False) -> Table:
+			grid = Table.grid(expand=True, padding=(0, 1), pad_edge=True)
+			if fullWidth:	# a single column over the full width
+				grid.add_column(ratio=1)
+				return grid
+			grid.add_column(width=nameWidth, no_wrap=True)
+			grid.add_column(width=stateWidth, no_wrap=True)
+			grid.add_column(width=len('Priority'), no_wrap=True, justify='right')
+			grid.add_column(ratio=1)	# Tags take the remaining width
+			return grid
+
+		# Header
+		header = _grid()
+		header.add_row(*[ _markupText(f'[u]{h}[/u]', style=textStyle) for h in ('Plugin', 'State', 'Priority', 'Tags') ], style=textStyle)
+		header.add_row(style=textStyle)
+		lines: list[Table] = [ header ]
+
+		def _addSection(title: str, sectionPlugins: list[JSON], isLast: bool) -> None:
+			sectionTitle = _grid()
+			sectionTitle.add_row(_markupText(f'[b]{title}[/b]', style=textStyle), style=textStyle)
+			if not sectionPlugins:
+				sectionTitle.add_row(_markupText('  [i]none[/i]', style=disabledStyle), style=textStyle)
+			lines.append(sectionTitle)
+
+			for i, p in enumerate(sectionPlugins):
+				rowStyle = Style.combine((disabledStyle if p['state'] == 'DISABLED' else textStyle, 
+										  L.tableRowStyle if i % 2 else Style()))
+				row = _grid()
+				row.add_row(_displayName(p),
+							Text(p['state'], style=self._pluginStateStyles.get(p['state'], '')),
+							'' if p['priority'] is None else str(p['priority']),
+							', '.join(p['tags']),
+							style=rowStyle)
+				lines.append(row)
+
+				# The triggers of an interceptor plugin, one per line over the full width
+				if p['triggers']:
+					triggers = _grid(fullWidth=True)
+					for t in p['triggers']:
+						triggers.add_row(Text(f'    ↳ {_trigger(t)}', style=Style(dim=True)), style=rowStyle)
+					lines.append(triggers)
+
+			if not isLast:
+				spacer = _grid()
+				spacer.add_row(style=textStyle)	# empty line between the sections
+				lines.append(spacer)
+
+		_addSection('System Plugins', systemPlugins, False)
+		_addSection('User Plugins', userPlugins, True)
+
+		# Summary, e.g. "24 plugins (22 system, 2 user): 20 running, 2 disabled, 1 paused, 1 unresolved"
+		counts = Counter(p['state'] for p in plugins)
+		summary = ', '.join(f'{n} {state.lower()}' for state, n in counts.most_common())
+
+		return Panel(Group(*lines),
+					 box=box.ROUNDED,
+					 title=_markupText('[b]Plugins[/b]'),
+					 title_align='left',
+					 subtitle=_markupText(f'{len(plugins)} plugins ({len(systemPlugins)} system, {len(userPlugins)} user): {summary}'),
+					 subtitle_align='right',
+					 padding=(1, 0, 0, 0),
+					 expand=True,
+					 style=style)
 
 
 	def getInterceptors(self) -> str:

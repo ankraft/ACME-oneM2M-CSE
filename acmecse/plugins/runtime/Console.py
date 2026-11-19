@@ -216,6 +216,7 @@ class Console(ConsoleBase):
 			'l'     			: self.toggleScreenLogging,
 			'L'     			: self.toggleLogging,
 			'Q'					: self.shutdownCSE,		# See handler below
+			'p'					: self.plugins,
 			'r'					: self.registrations,
 			'R'					: self.runScript,
 			's'					: self.statistics,
@@ -289,6 +290,7 @@ class Console(ConsoleBase):
 			('k', 'Catalog of scripts'),
 			('l', 'Toggle screen logging on/off'),
 			('L', 'Toggle through log levels'),
+			('p', 'Show plugins and their status'),
 			('r', 'Show CSE registrations'),
 			('R', 'Run script'),
 			('s', 'Show statistics'),
@@ -483,6 +485,20 @@ Available under the BSD 3-Clause License
 		L.console()
 		try:
 			L.console(self.managementSupport.getRegistrationsRich())
+		except Exception as e:
+			L.logErr('', exc = e)
+
+
+	def plugins(self, key:str) -> None:
+		"""	Render the plugins and their states.
+
+			Args:
+				key: Input key. Ignored.
+		"""
+		L.console('Plugins', isHeader = True)
+		L.console()
+		try:
+			L.console(self.managementSupport.getPluginStatusRich())
 		except Exception as e:
 			L.logErr('', exc = e)
 
