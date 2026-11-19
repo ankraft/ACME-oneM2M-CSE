@@ -665,7 +665,7 @@ ACMEViewRequests {
 /*
  * Infos view
  */
-#stats-view {
+#stats-view, #plugins-view {
 	display: block;
 	overflow: auto auto;
 	min-width: 100%;

@@ -664,6 +664,10 @@ class ACMEContainerTree(Container):
 		"""Handle TabActivated message sent by Tabs."""
 		# self.app.debugConsole.update(event.tab.id)
 
+		# Don't let the event bubble up to the app. The app would otherwise
+		# treat the sub-tab as the active main tab.
+		event.stop()
+
 		match self.tabs.active:
 			case 'tree-tab-requests':
 				self._update_requests()
