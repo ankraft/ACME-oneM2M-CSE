@@ -584,7 +584,7 @@ class Logging:
 
 
 	@staticmethod
-	def console(msg:Union[str, Text, Tree, Table, JSON] = '&nbsp;', 
+	def console(msg:Union[str, Text, Tree, Table, Panel, JSON] = '&nbsp;', 
 				nl:Optional[bool] = False, 
 				nlb:Optional[bool] = False, 
 				end:Optional[str] = '\n', 
@@ -606,7 +606,7 @@ class Logging:
 				_msg = msg if plain else Markdown(msg)
 				Logging._console.print(_msg, style = style, end = end, highlight = False)
 				result = str(_msg)
-			case dict() | Tree() | Table() | Text():
+			case dict() | Tree() | Table() | Text() | Panel():
 				Logging._console.print(msg, style = style, end = end)
 				result = str(msg)
 			case _:
