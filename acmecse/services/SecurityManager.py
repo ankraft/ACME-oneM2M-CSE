@@ -15,7 +15,7 @@ from typing import Type, cast, Optional, Any, Tuple, Generator, TYPE_CHECKING
 import ssl, threading
 from dataclasses import dataclass
 
-from ..etc.Types import JSON, ResourceTypes, Permission, CSERequest, BindingType, CSERegistrar
+from ..etc.Types import JSON, ResourceTypes, Permission, CSERequest, BindingType, CSERegistrar, AccessReason, AccessDecision
 from ..etc.ResponseStatusCodes import ResponseException, BAD_REQUEST, ORIGINATOR_HAS_NO_PRIVILEGE, NOT_FOUND
 from ..etc.IDUtils import isSPRelative, isAbsolute, toCSERelative, toSPRelative, toAbsolute, getIdFromOriginator, isValidAEI
 from ..etc.DateUtils import utcDatetime, cronMatchesTimestamp
@@ -205,6 +205,9 @@ class SecurityManager(object):
 						request: Optional[CSERequest] = None,
 						resultResource: Optional[Resource] = None) -> bool:
 		""" Test whether an originator has access to a resource for the requested permission.
+
+			This is a convenience wrapper around `getAccessDecision()` that only returns
+			whether access is granted.
 		
 			Args:
 				originator: The originator to check for.
@@ -217,11 +220,38 @@ class SecurityManager(object):
 			Return:
 				Boolean indicating access.
 		"""
+		return self.getAccessDecision(originator, resource, requestedPermission, ty, parentResource, request, resultResource).allowed
 
 
-		def _getACPAccessControlRulesPV(acpRi: str) -> Generator[Tuple[dict, str], None, None]:
+	def getAccessDecision(self, originator: str, 
+								resource: Resource, 
+								requestedPermission: Permission, 
+								ty: Optional[ResourceTypes] = None, 
+								parentResource: Optional[Resource] = None,
+								request: Optional[CSERequest] = None,
+								resultResource: Optional[Resource] = None) -> AccessDecision:
+		""" Decide whether an originator has access to a resource for the requested permission,
+			and why.
+		
+			Args:
+				originator: The originator to check for.
+				resource: The target resource of a request.
+				requestedPermission: The persmission to test.
+				ty: Mandatory for CREATE, else optional. The type of the resoure that is about to be created.
+				parentResource: Optional, the parent resource of a target resource.
+				request: The original request, if available.
+				resultResource: The resulting resource of a request.
+			Return:
+				An `AccessDecision` with whether access is granted, the check that decided it,
+				and, if a rule decided it, the resource and index of that rule.
+		"""
+
+
+		def _getACPAccessControlRulesPV(acpRi: str) -> Generator[Tuple[dict, str, str, int, AccessReason], None, None]:
 			""" Return the access control rules for a single ACP resource, each paired with the
-				SP-ID+CSE-ID prefix of the CSE that actually hosts that ACP (see `_acpHostCSEPrefix()`).
+				SP-ID+CSE-ID prefix of the CSE that actually hosts that ACP (see `_acpHostCSEPrefix()`),
+				the resource ID of the ACP, the index of the rule in the ACP's privileges, and
+				the reason to report when the rule grants access.
 				This is a generator function that yields each accessControlRule of the ACP resource,
 				without any filtering. It **does not** include the access control rules from dynamic
 				authorization resources.
@@ -230,7 +260,7 @@ class SecurityManager(object):
 					acpRi: The resourceID of the ACP resource.
 
 				Return:
-					A generator that yields (accessControlRule, hostCSEPrefix) tuples.
+					A generator that yields (accessControlRule, hostCSEPrefix, acpRi, ruleIndex, reason) tuples.
 
 				See also:
 					`_getAccessControlRulesPV` for the main generator that yields all access control rules for a resource.
@@ -244,12 +274,12 @@ class SecurityManager(object):
 				return
 
 			hostCSEPrefix = self._acpHostCSEPrefix(acp)	# Compute the host CSE prefix for the ACP resource.
-			for acr in cast(ACP, acp)['pv/acr']:
-				yield acr, hostCSEPrefix
+			for ruleIndex, acr in enumerate(cast(ACP, acp)['pv/acr']):
+				yield acr, hostCSEPrefix, acpRi, ruleIndex, AccessReason.ACCESS_CONTROL_RULE
 
 
 
-		def _getAccessControlRulesPV(resource: Resource) -> Generator[Tuple[dict, str], None, None]:
+		def _getAccessControlRulesPV(resource: Resource) -> Generator[Tuple[dict, str, str, int, AccessReason], None, None]:
 			""" Return the access control rules for a resource's self-privileges.
 				This is a generator function that yields each (accessControlRule, hostCSEPrefix)
 				tuple of the resource, without any filtering. This includes the accessControlRules
@@ -263,7 +293,8 @@ class SecurityManager(object):
 					resource: The resource to get the access control rules from.
 
 				Return:
-					A generator that yields (accessControlRule, hostCSEPrefix) tuples.
+					A generator that yields (accessControlRule, hostCSEPrefix, sourceRi, ruleIndex, reason) tuples.
+					*sourceRi* is the resource ID of the ACP or the DACI resource that provides the rule.
 			"""
 			# ACPI
 			if (acpi := resource.acpi):
@@ -276,13 +307,13 @@ class SecurityManager(object):
 				for daciRi in daci:
 					# Call a generator method that returns the access control rules for the DACI resource.
 					# DAS-granted rules are always evaluated as local to this CSE.
-					for acr in self.dasManager.retrieveACTRfromDAS(daciRi, resource, originator, request):
-						yield acr, RC.cseSPCsiSlash
+					for ruleIndex, acr in enumerate(self.dasManager.retrieveACTRfromDAS(daciRi, resource, originator, request)):
+						yield acr, RC.cseSPCsiSlash, daciRi, ruleIndex, AccessReason.DYNAMIC_AUTHORIZATION
 
 
 		#  Do or ignore the check
 		if not Configuration.cse_security_enableACPChecks:
-			return True
+			return AccessDecision(True, AccessReason.ACP_CHECKS_DISABLED)
 		
 		#
 		# grant full access to the CSE originator
@@ -291,21 +322,21 @@ class SecurityManager(object):
 			# originator == RC.cseOriginator or \
 			# originator.endswith(RC.slashCseOriginator) and Configuration.cse_security_fullAccessAdmin:
 			L.isDebug and L.logDebug('Request from CSE Admin. OK.')
-			return True
+			return AccessDecision(True, AccessReason.CSE_ADMIN)
 		
 		#
 		# grant full access to the CSE ID
 		#
 		if originator in RC.cseIDs:
 			L.isDebug and L.logDebug(f'Request from CSE ID: {originator}. OK.')
-			return True
+			return AccessDecision(True, AccessReason.CSE_ID)
 
 		#
 		# Always allow the CSE to NOTIFY
 		#
 		if requestedPermission == Permission.NOTIFY and originator == RC.cseCsi:
 			L.isDebug and L.logDebug(f'NOTIFY permission granted for CSE: {originator}')
-			return True
+			return AccessDecision(True, AccessReason.CSE_NOTIFY)
 		
 		#
 		# Preparation: Remove CSE-ID if this is the same CSE
@@ -320,7 +351,7 @@ class SecurityManager(object):
 		#
 		if not requestedPermission or not (0 <= requestedPermission <= Permission.ALL):
 			L.isWarn and L.logWarn('RequestedPermission must not be None, and between 0 and 63')
-			return False
+			return AccessDecision(False, AccessReason.INVALID_PERMISSION)
 
 		#
 		# Some Separate	tests for some types
@@ -336,38 +367,38 @@ class SecurityManager(object):
 						# Originator == None or len == 0
 						if not originator or self.isAllowedOriginator(originator, Configuration.cse_registration_allowedAEOriginators):
 							L.isDebug and L.logDebug('Originator for AE CREATE. OK.')
-							return True
+							return AccessDecision(True, AccessReason.REGISTRATION)
 						# fall-through
 					
 					case ResourceTypes.CSR | ResourceTypes.CSEBaseAnnc:
 						if self.isAllowedOriginator(originator, Configuration.cse_registration_allowedCSROriginators):
 							L.isDebug and L.logDebug('Originator for CSR/CSEBaseAnnc CREATE. OK.')
-							return True
+							return AccessDecision(True, AccessReason.REGISTRATION)
 						else:
 							L.isWarn and L.logWarn(f'Originator for CSR/CSEBaseAnnc registration not found. Add "{getIdFromOriginator(originator)}" to the configuration [cse.registration].allowedCSROriginators in the CSE\'s ini file to grant access for this originator.')
-							return False
+							return AccessDecision(False, AccessReason.REGISTRATION)
 				# fall-through
 
 			if ty.isAnnounced():
 				if self.isAllowedOriginator(originator, Configuration.cse_registration_allowedCSROriginators) or (parentResource and originator[1:] == parentResource.ri):
 					L.isDebug and L.logDebug('Originator for Announcement. OK.')
-					return True
+					return AccessDecision(True, AccessReason.ANNOUNCEMENT)
 				else:
 					L.isWarn and L.logWarn('Originator for Announcement not found.')
-					return False
+					return AccessDecision(False, AccessReason.ANNOUNCEMENT)
 		
 		# Allow originator for announced resource
 		if resource.isAnnounced():
 			if self.isAllowedOriginator(originator, Configuration.cse_registration_allowedCSROriginators) and resource.lnk.startswith(f'{originator}/'):
 				L.isDebug and L.logDebug('Announcement originator. OK.')
-				return True
+				return AccessDecision(True, AccessReason.ANNOUNCEMENT)
 		
 		# Allow originator if resource is announced to the originator and the request is UPDATE
 		if (at := resource.at) is not None and requestedPermission == Permission.UPDATE:
 			ot = f'{originator}/'
 			if any(each.startswith(ot) for each in at):
 				L.isDebug and L.logDebug('Announcement target originator. OK.')
-				return True
+				return AccessDecision(True, AccessReason.ANNOUNCEMENT_TARGET)
 
 		L.isDebug and L.logDebug(f'Permission check originator: {originator} | ri: {resource.ri} | parent ri: {parentResource.ri if parentResource else None} | permission: {requestedPermission} | resource type: {resource.ty} | type: {ty} ')
 
@@ -380,10 +411,10 @@ class SecurityManager(object):
 				# if originator == Configuration.cse_registrar_cseID:
 				if originator in self.allowedCSIOriginators:
 					L.isDebug and L.logDebug(f'Grant registrar CSE Originator {originator} to RETRIEVE CSEBase. OK.')
-					return True
+					return AccessDecision(True, AccessReason.CSEBASE_RETRIEVE)
 				if self.isAllowedOriginator(originator, Configuration.cse_registration_allowedCSROriginators):
 					L.isDebug and L.logDebug(f'Grant remote CSE Orignator {originator} to RETRIEVE CSEBase. OK.')
-					return True
+					return AccessDecision(True, AccessReason.CSEBASE_RETRIEVE)
 
 				# Allow registered AEs to RETRIEVE the CSEBase
 				# This comes last, since it is the most expensive check
@@ -393,7 +424,7 @@ class SecurityManager(object):
 					# TODO add a "raw" attribute that returns the JSON, but doesn't intantiate the object
 					if self.storage.retrieveResource(aei=originator):
 						L.isDebug and L.logDebug(f'Grant registered AE Orignator {originator} to RETRIEVE CSEBase. OK.')
-						return True
+						return AccessDecision(True, AccessReason.CSEBASE_RETRIEVE)
 				except NOT_FOUND:
 					pass # NOT Found is expected
 			
@@ -407,8 +438,8 @@ class SecurityManager(object):
 			case ResourceTypes.PCH:
 				if originator != resource.getParentOriginator():
 					L.isWarn and L.logWarn('Access to <PCH> resource is only granted to the parent originator.')
-					return False
-				return True
+					return AccessDecision(False, AccessReason.PCH_PARENT_ORIGINATOR)
+				return AccessDecision(True, AccessReason.PCH_PARENT_ORIGINATOR)
 			
 			# target is a group resource
 			case ResourceTypes.GRP_FOPT:
@@ -422,22 +453,22 @@ class SecurityManager(object):
 
 					# Check ALL acp in grp.macp
 					for acpRi in macp:
-						for acr, hostCSEPrefix in _getACPAccessControlRulesPV(acpRi):
+						for acr, hostCSEPrefix, sourceRi, ruleIndex, _ in _getACPAccessControlRulesPV(acpRi):
 							if self.checkACR(acr, originator, requestedPermission, ty, request, hostCSEPrefix).allowed:
 								L.isDebug and L.logDebug(f'Permission granted by ACP: {acpRi} for GRP resource: {parentResource.ri}')
-								return True
+								return AccessDecision(True, AccessReason.MEMBERS_ACCESS_CONTROL_POLICY, source=sourceRi, ruleIndex=ruleIndex)
 
 					L.isDebug and L.logDebug('Permission NOT granted')
-					return False
+					return AccessDecision(False, AccessReason.MEMBERS_ACCESS_CONTROL_POLICY)
 				
 			# target is an ACP or ACPAnnc resource
 			case ResourceTypes.ACP | ResourceTypes.ACPAnnc:
 				if self.checkSelfPrivileges(cast(ACP, resource), originator, requestedPermission, request=request):
 					L.isDebug and L.logDebug('Self-Permission granted')
-					return True
+					return AccessDecision(True, AccessReason.ACP_SELF_PRIVILEGES)
 
 				L.isDebug and L.logDebug('Self-Permission NOT granted')
-				return False
+				return AccessDecision(False, AccessReason.ACP_SELF_PRIVILEGES)
 
 			case _:
 				pass	# fall-through to the permission checks below
@@ -447,8 +478,8 @@ class SecurityManager(object):
 			# If subscription should be created, then check whether originator has retrieve permissions on the subscribed-to resource (parent)	
 			case ResourceTypes.SUB if parentResource and requestedPermission == Permission.CREATE:
 				# check whether an originator has also RETRIEVES permissions on the parent resource		
-				if self.hasAccess(originator, parentResource, Permission.RETRIEVE) == False:
-					return False
+				if not self.hasAccess(originator, parentResource, Permission.RETRIEVE):
+					return AccessDecision(False, AccessReason.SUBSCRIPTION_PARENT_RETRIEVE, source=parentResource.ri)
 				# fall-through to the permission checks below
 			
 			case _:
@@ -472,7 +503,7 @@ class SecurityManager(object):
 				if custodian := resource.cstn:
 					if custodian == originator:	# resource.custodian == originator -> all access
 						L.isDebug and L.logDebug(f'Grant access for custodian: {custodian}')
-						return True
+						return AccessDecision(True, AccessReason.CUSTODIAN)
 					# When custodian is set, but doesn't match the originator then fall-through to fail
 					L.isDebug and L.logDebug(f'Resource creator: {custodian} != originator: {originator}')
 					# Fall-through to fail
@@ -481,7 +512,7 @@ class SecurityManager(object):
 				else:
 					if (creator := resource.getOriginator()) == originator:
 						L.isDebug and L.logDebug('Grant access for creator')
-						return True
+						return AccessDecision(True, AccessReason.CREATOR)
 					# if originator is not the original resource creator
 					L.isDebug and L.logDebug(f'Resource creator: {creator} != originator: {originator}')
 				# Fall-through to fail
@@ -493,14 +524,20 @@ class SecurityManager(object):
 					try:
 						if not parentResource:
 							parentResource = self.dispatcher.retrieveResource(resource.pi)
-						return self.hasAccess(originator, parentResource, requestedPermission, ty)	# recursive check on parent resource
+						# recursive check on parent resource
+						decision = self.getAccessDecision(originator, parentResource, requestedPermission, ty)
+						return AccessDecision(decision.allowed, 
+											  decision.reason, 
+											  source=decision.source, 
+											  ruleIndex=decision.ruleIndex, 
+											  inheritedFrom=decision.inheritedFrom or parentResource.ri)
 					except ResponseException as e:
 						L.isWarn and L.logWarn(f'Parent resource not found: {resource.pi}: {e.dbg}')
-						return False
+						return AccessDecision(False, AccessReason.NO_ACCESS_CONTROL, inheritedFrom=resource.pi)
 				# Fall-through to fail
 
 			L.isDebug and L.logDebug('Permission NOT granted for resource w/o set acpi or daci')
-			return False
+			return AccessDecision(False, AccessReason.NO_ACCESS_CONTROL)
 
 		#
 		# Finally check the acpi and daci attributes
@@ -509,10 +546,10 @@ class SecurityManager(object):
 		# Check all ACPs and get also the optional accessControlAttributes
 		allAcpAttributes = []
 
-		for acr, hostCSEPrefix in _getAccessControlRulesPV(resource):
+		for acr, hostCSEPrefix, sourceRi, ruleIndex, ruleReason in _getAccessControlRulesPV(resource):
 			# L.logWarn(f'Checking ACR: {acr} for originator: {originator}')
 			if (acpResult := self.checkACR(acr, originator, requestedPermission, ty, request, hostCSEPrefix)).allowed:
-					return True
+					return AccessDecision(True, ruleReason, source=sourceRi, ruleIndex=ruleIndex)
 
 			# not general grant, but we may need to check the attributes further
 			allAcpAttributes.extend(acpResult.attributes)
@@ -536,18 +573,18 @@ class SecurityManager(object):
 						for attr in request._attributeList:
 							if attr not in allAcpAttributes:
 								L.isDebug and L.logDebug(f'RETRIEVE permission NOT granted for one or more attributes: e.g. {attr}')
-								return False
+								return AccessDecision(False, AccessReason.ACCESS_CONTROL_ATTRIBUTES)
 						L.isDebug and L.logDebug('Grant partial RETRIEVE attribute access')
-						return True	# all found attributes are allowed
+						return AccessDecision(True, AccessReason.ACCESS_CONTROL_ATTRIBUTES)	# all found attributes are allowed
 					
 					# Else: Check all result attributes
 					L.isDebug and L.logDebug(f'Checking attribute permissions for full RETRIEVE')
 					for attr in resultResource.dict:	# Checking the result resource !
 						if not isInternalAttribute(attr) and attr not in allAcpAttributes:
 							L.isDebug and L.logDebug(f'RETRIEVE permission NOT granted for one or more attributes: e.g. {attr}')
-							return False
+							return AccessDecision(False, AccessReason.ACCESS_CONTROL_ATTRIBUTES)
 					L.isDebug and L.logDebug('Grant RETRIEVE attribute access')
-					return True # all found attributes are allowed
+					return AccessDecision(True, AccessReason.ACCESS_CONTROL_ATTRIBUTES) # all found attributes are allowed
 
 				case Permission.DELETE:
 
@@ -555,9 +592,9 @@ class SecurityManager(object):
 					for attr in resource.dict:	# checking the full about-to-be deleted resource !
 						if not isInternalAttribute(attr) and attr not in allAcpAttributes:
 							L.isDebug and L.logDebug(f'DELETE permission NOT granted for one or more attributes: e.g. {attr}')
-							return False
+							return AccessDecision(False, AccessReason.ACCESS_CONTROL_ATTRIBUTES)
 					L.isDebug and L.logDebug('Grant DELETE attribute access')
-					return True # all found attributes are allowed
+					return AccessDecision(True, AccessReason.ACCESS_CONTROL_ATTRIBUTES) # all found attributes are allowed
 
 				case Permission.UPDATE:
 
@@ -565,10 +602,10 @@ class SecurityManager(object):
 					for attr in request.pc[list(request.pc.keys())[0]]:	# checking the attributes from the original request
 						if not isInternalAttribute(attr) and attr not in allAcpAttributes:
 							L.isDebug and L.logDebug(f'UPDATE permission NOT granted for one or more attributes: e.g. {attr}')
-							return False
+							return AccessDecision(False, AccessReason.ACCESS_CONTROL_ATTRIBUTES)
 					request.selectedAttributes = allAcpAttributes	# Add list of allowed attributes for the response
 					L.isDebug and L.logDebug('Grant UPDATE attribute access')
-					return True # all found attributes are allowed
+					return AccessDecision(True, AccessReason.ACCESS_CONTROL_ATTRIBUTES) # all found attributes are allowed
 
 				case Permission.CREATE:
 
@@ -576,14 +613,14 @@ class SecurityManager(object):
 					for attr in request.pc[list(request.pc.keys())[0]]:	# checking the attributes from the original request
 						if not isInternalAttribute(attr) and attr not in allAcpAttributes:
 							L.isDebug and L.logDebug(f'CREATE permission NOT granted for one or more attributes: e.g. {attr}')
-							return False
+							return AccessDecision(False, AccessReason.ACCESS_CONTROL_ATTRIBUTES)
 					request.selectedAttributes = allAcpAttributes	# Add list of allowed attributes for the response
 					L.isDebug and L.logDebug('Grant CREATE attribute access')
-					return True # all found attributes are allowed
+					return AccessDecision(True, AccessReason.ACCESS_CONTROL_ATTRIBUTES) # all found attributes are allowed
 
 		# no fitting permission identified
 		L.isDebug and L.logDebug('Permission NOT granted.')
-		return False
+		return AccessDecision(False, AccessReason.NO_MATCHING_RULE)
 
 
 	def checkAcpiUpdatePermission(self, request: CSERequest, 

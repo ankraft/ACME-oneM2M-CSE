@@ -14,7 +14,7 @@ from typing import Tuple, cast, Dict, Any, List, Union, Sequence, Callable, Opti
 from copy import deepcopy
 import traceback, logging, sys, base64
 from dataclasses import dataclass, field, astuple
-from enum import auto
+from enum import Enum, auto
 from ..helpers.ACMEIntEnum import ACMEIntEnum
 from ..helpers.EventManager import Event
 from ..etc.ResponseStatusCodes import ResponseStatusCode
@@ -981,6 +981,54 @@ class Permission(ACMEIntEnum):
 			return [ Permission.ALL ]
 		return [ p for p in Permission if p != Permission.ALL and p & bitfield ]
 		
+
+class AccessReason(Enum):
+	"""	The check in `SecurityManager.getAccessDecision()` that decided whether access is
+		granted or denied. The same reason can lead to either outcome; see `AccessDecision.allowed`.
+	"""
+
+	ACP_CHECKS_DISABLED = 'ACP checks are disabled'
+	CSE_ADMIN = 'CSE admin originator'
+	CSE_ID = 'CSE-ID of this CSE'
+	CSE_NOTIFY = 'CSE sends a notification'
+	INVALID_PERMISSION = 'Invalid requested permission'
+	REGISTRATION = 'Allowed registration originator'
+	ANNOUNCEMENT = 'Announcement originator'
+	ANNOUNCEMENT_TARGET = 'Announcement target'
+	CSEBASE_RETRIEVE = 'RETRIEVE of the CSEBase'
+	PCH_PARENT_ORIGINATOR = 'Originator of the parent of the PCH'
+	MEMBERS_ACCESS_CONTROL_POLICY = 'Group membersAccessControlPolicyIDs'
+	ACP_SELF_PRIVILEGES = 'ACP self-privileges'
+	SUBSCRIPTION_PARENT_RETRIEVE = 'RETRIEVE permission on the subscribed-to resource'
+	CUSTODIAN = 'Custodian of the resource'
+	CREATOR = 'Creator of the resource'
+	NO_ACCESS_CONTROL = 'No acpi, daci, custodian, or creator access'
+	ACCESS_CONTROL_RULE = 'Access control rule'
+	DYNAMIC_AUTHORIZATION = 'Dynamic authorization'
+	ACCESS_CONTROL_ATTRIBUTES = 'Access control attributes'
+	NO_MATCHING_RULE = 'No matching access control rule'
+
+
+@dataclass(slots=True)	# Not frozen: creating frozen instances is about twice as slow, and this is on the hot path
+class AccessDecision():
+	"""	The result of an access decision by `SecurityManager.getAccessDecision()`. Treat it as read-only. """
+
+	allowed: bool
+	"""	Whether access is granted. """
+
+	reason: AccessReason
+	"""	The check that decided. """
+
+	source: Optional[str] = None
+	"""	The resource ID of the ACP or DACI resource whose rule decided, or of the
+		subscribed-to resource for `AccessReason.SUBSCRIPTION_PARENT_RETRIEVE`. """
+
+	ruleIndex: Optional[int] = None
+	"""	The index of the deciding rule in the privileges of *source*. """
+
+	inheritedFrom: Optional[str] = None
+	"""	The resource ID of the parent resource, if the decision was inherited from it. """
+
 
 ##############################################################################
 #
