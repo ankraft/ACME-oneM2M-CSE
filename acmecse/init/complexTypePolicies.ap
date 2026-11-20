@@ -1032,7 +1032,7 @@
 			"lname": "accessControlWindow",
 			"ns": "m2m",
 			"type": "list", 
-			"ltype": "string", 	// TODO m2m:scheduleEntry string format check
+			"ltype": "schedule",
 			"car": "01"
 		}
 	],
