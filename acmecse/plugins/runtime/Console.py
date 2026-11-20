@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 	from acmecse.services.Dispatcher import Dispatcher
 	from acmecse.runtime.ScriptManager import ScriptManager
 	from acmecse.runtime.Management import ManagementSupport
+	from acmecse.runtime.RichViews import RichViews
 
 # TODO support configevent!
 # TODO move some of the functions to a more general place because they are used here and in the TUI
@@ -64,6 +65,7 @@ if TYPE_CHECKING:
 @requires(scriptManager='acmecse.runtime.ScriptManager')
 @requires(storage='acmecse.runtime.Storage')
 @requires(managementSupport='acmecse.runtime.Management')
+@requires(richViews='acmecse.runtime.RichViews')
 @requires(cseSetConsole='acmecse.runtime.CSE.setConsole')
 @requires(cseShutdown='acmecse.runtime.CSE.shutdown')
 class Console(ConsoleBase):
@@ -82,6 +84,9 @@ class Console(ConsoleBase):
 
 	managementSupport: ManagementSupport = None
 	""" Injected ManagementSupport instance. """
+
+	richViews: RichViews = None
+	""" Injected RichViews instance. """
 
 	cseSetConsole: Callable[[ConsoleBase], None] = None
 	""" Injected function to set the console instance in the CSE. """
@@ -128,6 +133,12 @@ class Console(ConsoleBase):
 		""" Resource ID of the previous request display. This is used as the default value for the next request display. """
 
 		self.previosInspectChildrenRi = ''
+
+		self.previousAccessRi = ''
+		""" Resource ID of the previous access rights display. This is used as the default value for the next access rights display. """
+
+		self.previousAccessOriginator = ''
+		""" Originator of the previous access rights display. This is used as the default value for the next access rights display. """
 		""" Resource ID of the previous resource + child resource inspection. This is used as the default value for the next resource + child resource inspection. """
 		
 		self.previousScript = ''
@@ -195,6 +206,7 @@ class Console(ConsoleBase):
 			'?'    			 	: self.help,
 			'h'					: self.help,
 			FunctionKey.F1		: self.help,
+			'a'					: self.accessRights,
 			'A'					: self.about,
 			FunctionKey.CR		: lambda c: L.console(),	# 1 empty line
 			FunctionKey.LF		: lambda c: L.console(),	# 1 empty line
@@ -272,6 +284,7 @@ class Console(ConsoleBase):
 		commands = [
 			# (Key, description, built-in)
 			('h, ?, F1', 'This help'),
+			('a', 'Show access rights to a resource'),
 			('A', 'About'),
 			('Q, ^C', 'Shutdown CSE'),
 			('c', 'Show configuration'),
@@ -409,7 +422,7 @@ Available under the BSD 3-Clause License
 				key: Input key. Ignored.
 		"""
 		L.console('Resource Tree', isHeader = True)
-		L.console(self.managementSupport.getResourceTreeRich())
+		L.console(self.richViews.getResourceTreeRich())
 		L.console()
 
 
@@ -426,7 +439,7 @@ Available under the BSD 3-Clause License
 			self.previousTreeRi = ri
 			L.console()
 		elif len(ri) > 0:
-			if tree := self.managementSupport.getResourceTreeRich(parent = ri, withProgress = False):
+			if tree := self.richViews.getResourceTreeRich(parent = ri, withProgress = False):
 				L.console(tree)
 			else:
 				L.console('not found', isError = True)
@@ -445,12 +458,12 @@ Available under the BSD 3-Clause License
 		self.interruptContinous = False
 		self.clearScreen(key)
 		self._about('Resource Tree')
-		with Live(self.managementSupport.getResourceTreeRich(style=L.terminalStyle, withProgress=False), auto_refresh=False) as live:
+		with Live(self.richViews.getResourceTreeRich(style=L.terminalStyle, withProgress=False), auto_refresh=False) as live:
 
 			def _updateTree(_: Any, eventData: EventData) -> None:
 				"""	Callback to update the on-screen tree on an event.
 				"""
-				live.update(self.managementSupport.getResourceTreeRich(style=L.terminalStyle, withProgress=False), refresh=True)
+				live.update(self.richViews.getResourceTreeRich(style=L.terminalStyle, withProgress=False), refresh=True)
 			
 			# Register events for which the tree is refreshed
 			# Only used temporarily during the continuous tree display to update the tree on changes. 
@@ -484,7 +497,7 @@ Available under the BSD 3-Clause License
 		L.console('CSE Registrations', isHeader = True)
 		L.console()
 		try:
-			L.console(self.managementSupport.getRegistrationsRich())
+			L.console(self.richViews.getRegistrationsRich())
 		except Exception as e:
 			L.logErr('', exc = e)
 
@@ -498,7 +511,7 @@ Available under the BSD 3-Clause License
 		L.console('Plugins', isHeader = True)
 		L.console()
 		try:
-			L.console(self.managementSupport.getPluginStatusRich())
+			L.console(self.richViews.getPluginStatusRich())
 		except Exception as e:
 			L.logErr('', exc = e)
 
@@ -510,7 +523,7 @@ Available under the BSD 3-Clause License
 				key: Input key. Ignored.
 		"""
 		L.console('Statistics', isHeader=True)
-		L.console(self.managementSupport.getStatusRich())
+		L.console(self.richViews.getStatusRich())
 		L.console()
 
 
@@ -524,9 +537,9 @@ Available under the BSD 3-Clause License
 		self.interruptContinous = False
 		self.clearScreen(key)
 		self._about('Statistics')
-		with Live(self.managementSupport.getStatusRich(style=L.terminalStyle, withProgress=False), auto_refresh=False) as live:
+		with Live(self.richViews.getStatusRich(style=L.terminalStyle, withProgress=False), auto_refresh=False) as live:
 			while not waitForKeypress(Configuration.console_refreshInterval):
-				live.update(self.managementSupport.getStatusRich(style=L.terminalStyle, withProgress=False), refresh=True)
+				live.update(self.richViews.getStatusRich(style=L.terminalStyle, withProgress=False), refresh=True)
 				if self.interruptContinous:
 					break
 
@@ -574,6 +587,24 @@ Available under the BSD 3-Clause License
 			except ResponseException as e:
 				L.console(e.dbg, isError = True)
 		L.on()		
+
+
+	def accessRights(self, key:str) -> None:
+		"""	Show the access rights to a resource, and optionally the permissions of an originator.
+
+			Args:
+				key: Input key. Ignored.
+		"""
+		L.console('Access Rights', isHeader = True)
+		L.off()
+		if (ri := L.consolePrompt('ri', nl = False, default = self.previousAccessRi)):
+			self.previousAccessRi = ri
+			originator = L.consolePrompt('Originator ("-" for rules only)', default = self.previousAccessOriginator or '-')
+			if originator is not None:	# None: interrupted
+				originator = originator.strip()
+				self.previousAccessOriginator = originator
+				L.console(self.richViews.getAccessRich(ri, originator if originator not in ('', '-') else None))
+		L.on()
 
 
 	def inspectResourceChildren(self, key:str) -> None:
@@ -913,7 +944,7 @@ Available under the BSD 3-Clause License
 		L.off()
 		if (ri := L.consolePrompt('ri', default = self.previousRequestRi)):
 			self.previousRequestRi = ri
-			table, uml = self.managementSupport.getRequestsRich(ri)
+			table, uml = self.richViews.getRequestsRich(ri)
 			L.console(table)
 			L.console(uml, plain = True)
 		L.on()		
@@ -926,7 +957,7 @@ Available under the BSD 3-Clause License
 				key: Input key. Ignored.
 		"""
 		L.off()
-		table, uml = self.managementSupport.getRequestsRich()
+		table, uml = self.richViews.getRequestsRich()
 		L.console(table)
 		L.console(uml, plain = True)
 		L.on()

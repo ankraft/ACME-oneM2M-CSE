@@ -15,7 +15,7 @@ from typing import Type, cast, Optional, Any, Tuple, Generator, TYPE_CHECKING
 import ssl, threading
 from dataclasses import dataclass
 
-from ..etc.Types import JSON, ResourceTypes, Permission, CSERequest, BindingType, CSERegistrar, AccessReason, AccessDecision
+from ..etc.Types import JSON, ResourceTypes, Permission, CSERequest, BindingType, CSERegistrar, AccessReason, AccessDecision, AccessRule
 from ..etc.ResponseStatusCodes import ResponseException, BAD_REQUEST, ORIGINATOR_HAS_NO_PRIVILEGE, NOT_FOUND
 from ..etc.IDUtils import isSPRelative, isAbsolute, toCSERelative, toSPRelative, toAbsolute, getIdFromOriginator, isValidAEI
 from ..etc.DateUtils import utcDatetime, cronMatchesTimestamp
@@ -229,7 +229,8 @@ class SecurityManager(object):
 								ty: Optional[ResourceTypes] = None, 
 								parentResource: Optional[Resource] = None,
 								request: Optional[CSERequest] = None,
-								resultResource: Optional[Resource] = None) -> AccessDecision:
+								resultResource: Optional[Resource] = None,
+								useDAS: bool = True) -> AccessDecision:
 		""" Decide whether an originator has access to a resource for the requested permission,
 			and why.
 		
@@ -241,6 +242,7 @@ class SecurityManager(object):
 				parentResource: Optional, the parent resource of a target resource.
 				request: The original request, if available.
 				resultResource: The resulting resource of a request.
+				useDAS: Whether to ask the dynamic authorization servers. If *False*, rules from *daci* are ignored.
 			Return:
 				An `AccessDecision` with whether access is granted, the check that decided it,
 				and, if a rule decided it, the resource and index of that rule.
@@ -303,7 +305,7 @@ class SecurityManager(object):
 					yield from _getACPAccessControlRulesPV(acpRi)
 
 			# DACI - if enabled and the DASManager is available
-			if self.dasManager is not None and (daci := self.dasManager.getDACIforResource(resource)):
+			if useDAS and self.dasManager is not None and (daci := self.dasManager.getDACIforResource(resource)):
 				for daciRi in daci:
 					# Call a generator method that returns the access control rules for the DACI resource.
 					# DAS-granted rules are always evaluated as local to this CSE.
@@ -525,7 +527,8 @@ class SecurityManager(object):
 						if not parentResource:
 							parentResource = self.dispatcher.retrieveResource(resource.pi)
 						# recursive check on parent resource
-						decision = self.getAccessDecision(originator, parentResource, requestedPermission, ty)
+						# request and resultResource still refer to the target resource. They are needed to check accessControlAttributes.
+						decision = self.getAccessDecision(originator, parentResource, requestedPermission, ty, request=request, resultResource=resultResource, useDAS=useDAS)
 						return AccessDecision(decision.allowed, 
 											  decision.reason, 
 											  source=decision.source, 
@@ -599,6 +602,8 @@ class SecurityManager(object):
 				case Permission.UPDATE:
 
 					L.isDebug and L.logDebug(f'Checking attribute permissions for UPDATE')
+					if request is None:	# Only when explaining access. The attributes to check come with a request.
+						return AccessDecision(False, AccessReason.ACCESS_CONTROL_ATTRIBUTES_UNCHECKED, attributes=allAcpAttributes)
 					for attr in request.pc[list(request.pc.keys())[0]]:	# checking the attributes from the original request
 						if not isInternalAttribute(attr) and attr not in allAcpAttributes:
 							L.isDebug and L.logDebug(f'UPDATE permission NOT granted for one or more attributes: e.g. {attr}')
@@ -610,6 +615,8 @@ class SecurityManager(object):
 				case Permission.CREATE:
 
 					L.isDebug and L.logDebug(f'Checking attribute permissions for CREATE')
+					if request is None:	# Only when explaining access. The attributes to check come with a request.
+						return AccessDecision(False, AccessReason.ACCESS_CONTROL_ATTRIBUTES_UNCHECKED, attributes=allAcpAttributes)
 					for attr in request.pc[list(request.pc.keys())[0]]:	# checking the attributes from the original request
 						if not isInternalAttribute(attr) and attr not in allAcpAttributes:
 							L.isDebug and L.logDebug(f'CREATE permission NOT granted for one or more attributes: e.g. {attr}')
@@ -621,6 +628,98 @@ class SecurityManager(object):
 		# no fitting permission identified
 		L.isDebug and L.logDebug('Permission NOT granted.')
 		return AccessDecision(False, AccessReason.NO_MATCHING_RULE)
+
+
+	def explainAccess(self, originator: str, 
+							resource: Resource, 
+							useDAS: bool = True) -> dict[Permission, AccessDecision]:
+		"""	Decide for each permission whether an originator has access to a resource, and why.
+			This is meant for display, not for enforcement. Without a request, the decisions
+			differ from real requests in some cases:
+
+			- CREATE is decided without a resource type to create. Rules that are restricted to
+			  child resource types by *accessControlObjectDetails* don't grant it.
+			- Rules that require an authenticated request (*accessControlAuthenticationFlag*) don't grant access.
+			- RETRIEVE with access control attributes is checked against the attributes of *resource*.
+			- CREATE and UPDATE with access control attributes are not checked. The decision has the reason
+			  `AccessReason.ACCESS_CONTROL_ATTRIBUTES_UNCHECKED` and lists the allowed attributes.
+
+			Args:
+				originator: The originator to check for.
+				resource: The resource to check.
+				useDAS: Whether to ask the dynamic authorization servers. This may send requests to them.
+
+			Return:
+				A dictionary with an `AccessDecision` for each of CREATE, RETRIEVE, UPDATE, DELETE, NOTIFY, and DISCOVERY.
+		"""
+		return { permission: self.getAccessDecision(originator, resource, permission, resultResource=resource, useDAS=useDAS)
+				 for permission in (Permission.CREATE, Permission.RETRIEVE, Permission.UPDATE, 
+									Permission.DELETE, Permission.NOTIFY, Permission.DISCOVERY) }
+
+
+	def getAccessRules(self, resource: Resource) -> list[AccessRule]:
+		"""	List the entries that can grant access to a resource: the access control rules of its ACPs,
+			the self-privileges of an ACP, the *membersAccessControlPolicyIDs* of a group for its
+			*fopt* resource, its DACI resources, or its custodian or creator. Entries of a parent
+			resource are listed if the resource inherits its access control from it.
+
+			This follows the same order as `getAccessDecision()`, but only reads the resources.
+			It doesn't ask the dynamic authorization servers, and it doesn't list the checks that
+			don't depend on the resource's access control, e.g. for the CSE admin originator.
+
+			Args:
+				resource: The resource to list the entries for.
+
+			Return:
+				A list of `AccessRule` entries. *source* and *ruleIndex* identify the same rules as in
+				an `AccessDecision`.
+		"""
+
+		def _acpRules(acpRi: str, reason: AccessReason, attribute: str) -> list[AccessRule]:
+			try:
+				acp = self.dispatcher.retrieveResource(acpRi)
+			except ResponseException as e:
+				return [ AccessRule(reason, source=acpRi, error=e.dbg) ]
+			return [ AccessRule(reason, source=acpRi, ruleIndex=ruleIndex, acr=acr) 
+					 for ruleIndex, acr in enumerate(acp[attribute] or []) ]
+
+
+		match resource.ty:
+			case ResourceTypes.ACP | ResourceTypes.ACPAnnc:
+				return [ AccessRule(AccessReason.ACP_SELF_PRIVILEGES, source=resource.ri, ruleIndex=ruleIndex, acr=acr) 
+						 for ruleIndex, acr in enumerate(resource['pvs/acr'] or []) ]
+
+			case ResourceTypes.GRP_FOPT:
+				if (macp := resource.retrieveParentResource().macp):
+					return [ rule for acpRi in macp 
+								  for rule in _acpRules(acpRi, AccessReason.MEMBERS_ACCESS_CONTROL_POLICY, 'pv/acr') ]
+
+		daci = self.dasManager.getDACIforResource(resource) if self.dasManager else None
+		if resource.acpi or daci:
+			result = [ rule for acpRi in (resource.acpi or []) 
+							for rule in _acpRules(acpRi, AccessReason.ACCESS_CONTROL_RULE, 'pv/acr') ]
+			result.extend(AccessRule(AccessReason.DYNAMIC_AUTHORIZATION, source=daciRi) for daciRi in (daci or []))
+			return result
+
+		# The resource may have an acpi, but has none
+		if resource._attributes and 'acpi' in resource._attributes:
+			if (custodian := resource.cstn):
+				return [ AccessRule(AccessReason.CUSTODIAN, source=resource.ri, originator=custodian) ]
+			if (creator := resource.getOriginator()):
+				return [ AccessRule(AccessReason.CREATOR, source=resource.ri, originator=creator) ]
+			return []
+
+		# The resource doesn't support acpi
+		if resource.inheritACP:
+			try:
+				parentResource = self.dispatcher.retrieveResource(resource.pi)
+			except ResponseException as e:
+				return [ AccessRule(AccessReason.NO_ACCESS_CONTROL, source=resource.pi, inheritedFrom=resource.pi, error=e.dbg) ]
+			result = self.getAccessRules(parentResource)
+			for rule in result:
+				rule.inheritedFrom = rule.inheritedFrom or parentResource.ri
+			return result
+		return []
 
 
 	def checkAcpiUpdatePermission(self, request: CSERequest, 

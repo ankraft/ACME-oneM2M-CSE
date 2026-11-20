@@ -38,6 +38,7 @@ from ..runtime.InterceptorManager import interceptorManager
 from ..runtime.Logging import Logging as L
 from ..runtime.Management import ManagementSupport
 from ..runtime.PluginSupport import pluginManager, DependencyError, provide, PluginTimeoutError
+from ..runtime.RichViews import RichViews
 from ..runtime.ScriptManager import ScriptManager
 from ..runtime.Storage import Storage
 
@@ -70,6 +71,9 @@ importer:Importer = Importer()
 
 managementSupport:ManagementSupport = ManagementSupport()
 """	Runtime instance of the `ManagementSupport`. """
+
+richViews:RichViews = RichViews()
+"""	Runtime instance of the `RichViews`. """
 
 notification:NotificationManager = NotificationManager()
 """	Runtime instance of the `NotificationManager`. """
@@ -187,6 +191,7 @@ def startup(args:argparse.Namespace, **kwargs:Dict[str, Any]) -> bool:
 		pluginManager.provide('acmecse.services.Validator', validator)
 		pluginManager.provide('acmecse.runtime.ScriptManager', script)
 		pluginManager.provide('acmecse.runtime.Management', managementSupport)
+		pluginManager.provide('acmecse.runtime.RichViews', richViews)
 
 
 		# TODO provide the eventmanger as well? Check the usage in ACME modules

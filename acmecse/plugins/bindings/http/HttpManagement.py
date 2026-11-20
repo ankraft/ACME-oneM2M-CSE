@@ -19,6 +19,7 @@ from acmecse.runtime.Configuration import Configuration
 
 if TYPE_CHECKING:
 	from acmecse.runtime.Management import ManagementSupport
+	from acmecse.runtime.RichViews import RichViews
 	from acmecse.plugins.bindings.HttpServer import HttpServer
 	from flask import Response
 
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 @plugin(tags=['acme', 'core'])
 @requires(httpServer='acmecse.plugins.bindings.HttpServer')
 @requires(managementSupport='acmecse.runtime.Management') 
+@requires(richViews='acmecse.runtime.RichViews')
 class HttpManagement:
 	"""	Plugin class to add the Management functionality to the HTTP server.
 
@@ -41,6 +43,9 @@ class HttpManagement:
 
 	managementSupport: ManagementSupport = None
 	""" Injected `ManagementSupport` instance. """
+
+	richViews: RichViews = None
+	""" Injected `RichViews` instance. """
 
 	@start
 	def startManagement(self) -> None:
@@ -200,7 +205,7 @@ help            Show this help message
 								case 'enable' | 'on' | 'disable' | 'off' | 'status':
 									return self._response(self.managementSupport.setRequestRecording(param))
 								case 'puml':
-									_, puml = self.managementSupport.getRequestsRich()
+									_, puml = self.richViews.getRequestsRich()
 									return self._response(puml, mimetype='text/plain')
 								case 'help':
 									return self._response('''ACME oneM2M CSE Management Requests Commands

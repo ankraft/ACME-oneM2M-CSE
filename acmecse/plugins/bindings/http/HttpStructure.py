@@ -16,12 +16,14 @@ from acmecse.etc.Types import AuthorizationResult
 
 if TYPE_CHECKING:
 	from acmecse.runtime.Management import ManagementSupport
+	from acmecse.runtime.RichViews import RichViews
 	from acmecse.plugins.bindings.HttpServer import HttpServer
 
 
 @plugin(tags=['acme', 'core'])
 @requires(httpServer='acmecse.plugins.bindings.HttpServer')
 @requires(managementSupport='acmecse.runtime.Management')
+@requires(richViews='acmecse.runtime.RichViews')
 class HttpStructure:
 	"""	Plugin class to add the Structure functionality to the HTTP server.
 
@@ -30,6 +32,9 @@ class HttpStructure:
 
 	managementSupport: ManagementSupport = None
 	""" Injected ManagementSupport instance. """
+
+	richViews: RichViews = None
+	""" Injected RichViews instance. """
 
 	# "httpServer" is injected by the PluginManager, only if the HttpServer plugin is loaded and the dependency can be resolved.
 	httpServer: HttpServer = None	# type: ignore
@@ -81,7 +86,7 @@ class HttpStructure:
 				case 'puml':
 					return Response(response=self.managementSupport.getStructurePuml(lvl), headers=self.httpServer._responseHeaders)
 				case 'text':
-					return Response(response=self.managementSupport.getResourceTreeText(lvl), headers=self.httpServer._responseHeaders)
+					return Response(response=self.richViews.getResourceTreeText(lvl), headers=self.httpServer._responseHeaders)
 				case 'help':
 					return Response(response='''ACME oneM2M CSE Structure Commands
 							

@@ -23,7 +23,7 @@ from ..runtime.PluginSupport import requires
 from ..textui import ACMETuiApp
 
 if TYPE_CHECKING:
-	from ..runtime.Management import ManagementSupport
+	from ..runtime.RichViews import RichViews
 
 infoTabStatistics = 'info-tab-statistics'
 """	The ID of the statistics sub-tab. """
@@ -32,12 +32,12 @@ infoTabPlugins = 'info-tab-plugins'
 """	The ID of the plugins sub-tab. """
 
 
-@requires(managementSupport='acmecse.runtime.Management')
+@requires(richViews='acmecse.runtime.RichViews')
 class ACMEContainerInfo(Container):
 	"""	The *Infos* view for the ACME text UI. """
 
-	managementSupport: ManagementSupport = None
-	""" Injected ManagementSupport instance. """
+	richViews: RichViews = None
+	""" Injected RichViews instance. """
 
 	def __init__(self, id:str) -> None:
 		"""	Initialize the view.
@@ -145,7 +145,7 @@ class ACMEContainerInfo(Container):
 		textStyle = Style(color=fontDark if self._app.dark else fontLight)
 		match self._infoTabs.active:
 			case _t if _t == infoTabPlugins:
-				self.pluginsView.update(self.managementSupport.getPluginStatusRich(style=style, textStyle=textStyle))
+				self.pluginsView.update(self.richViews.getPluginStatusRich(style=style, textStyle=textStyle))
 			case _:
-				self.statsView.update(self.managementSupport.getStatusRich(style=style, textStyle=textStyle))
+				self.statsView.update(self.richViews.getStatusRich(style=style, textStyle=textStyle))
 

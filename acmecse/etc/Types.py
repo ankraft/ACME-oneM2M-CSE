@@ -1006,6 +1006,7 @@ class AccessReason(Enum):
 	ACCESS_CONTROL_RULE = 'Access control rule'
 	DYNAMIC_AUTHORIZATION = 'Dynamic authorization'
 	ACCESS_CONTROL_ATTRIBUTES = 'Access control attributes'
+	ACCESS_CONTROL_ATTRIBUTES_UNCHECKED = 'Access control attributes, not checked without a request'
 	NO_MATCHING_RULE = 'No matching access control rule'
 
 
@@ -1028,6 +1029,41 @@ class AccessDecision():
 
 	inheritedFrom: Optional[str] = None
 	"""	The resource ID of the parent resource, if the decision was inherited from it. """
+
+	attributes: Optional[list[str]] = None
+	"""	The attributes allowed by access control attributes, for
+		`AccessReason.ACCESS_CONTROL_ATTRIBUTES_UNCHECKED`. """
+
+
+@dataclass(slots=True)
+class AccessRule():
+	"""	An entry that can grant access to a resource, as listed by `SecurityManager.getAccessRules()`.
+		*source* and *ruleIndex* identify the same rule as in an `AccessDecision`.
+	"""
+
+	reason: AccessReason
+	"""	The kind of entry: `AccessReason.ACCESS_CONTROL_RULE`, `AccessReason.ACP_SELF_PRIVILEGES`,
+		`AccessReason.MEMBERS_ACCESS_CONTROL_POLICY`, `AccessReason.DYNAMIC_AUTHORIZATION`,
+		`AccessReason.CUSTODIAN`, or `AccessReason.CREATOR`. """
+
+	source: Optional[str] = None
+	"""	The resource ID of the ACP or DACI resource, or of the resource for custodian and creator. """
+
+	ruleIndex: Optional[int] = None
+	"""	The index of the rule in the privileges of *source*. """
+
+	acr: Optional[JSON] = None
+	"""	The access control rule. *None* for dynamic authorization, custodian, and creator,
+		and when *source* could not be retrieved. """
+
+	originator: Optional[str] = None
+	"""	The custodian or creator. """
+
+	inheritedFrom: Optional[str] = None
+	"""	The resource ID of the parent resource, if the entry is inherited from it. """
+
+	error: Optional[str] = None
+	"""	Why *source* could not be retrieved. """
 
 
 ##############################################################################

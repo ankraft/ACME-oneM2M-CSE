@@ -18,16 +18,16 @@ from ..runtime.Logging import fontDark, fontLight
 from ..runtime.PluginSupport import requires
 
 if TYPE_CHECKING:
-	from ..runtime.Management import ManagementSupport
+	from ..runtime.RichViews import RichViews
 
 
-@requires(managementSupport='acmecse.runtime.Management')
+@requires(richViews='acmecse.runtime.RichViews')
 class ACMEContainerRegistrations(VerticalScroll):
 	"""	The *Registrations* view for the ACME text UI.
 	"""
 
-	managementSupport: ManagementSupport = None
-	""" Injected ManagementSupport instance. """
+	richViews: RichViews = None
+	""" Injected RichViews instance. """
 
 	def __init__(self, id:str) -> None:
 		"""	Initialize the view.
@@ -74,6 +74,6 @@ class ACMEContainerRegistrations(VerticalScroll):
 	def registrationsUpdate(self) -> None:
 		"""	Update the registrations view.
 		"""
-		self.registrationView.update(self.managementSupport.getRegistrationsRich(style=Style(color=self.app.get_css_variables()['primary']),
+		self.registrationView.update(self.richViews.getRegistrationsRich(style=Style(color=self.app.get_css_variables()['primary']),
 													   	  						 textStyle=Style(color=fontDark if self._app.dark else fontLight)))
 
