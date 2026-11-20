@@ -107,7 +107,96 @@ class TestSCH(unittest.TestCase):
 
 	#########################################################################
 
-# TODO validate schedule element format *****
+	#
+	#	Valid and invalid schedule element (sce) cron patterns.
+	#	The same format is used by other attributes of type schedule, e.g. actw in <ACP>.
+	#
+
+	def _createSCHWithSCE(self, sce: list[str]) -> RC:
+		"""	CREATE a <SCH> under the CSEBase with the given schedule elements.
+			If the CREATE succeeds, the <SCH> is deleted again.
+
+			Args:
+				sce: The schedule element patterns.
+
+			Return:
+				The response status code of the CREATE request.
+		"""
+		dct:JSON = 	{ 'm2m:sch' : {
+					'rn' : f'{schRN}Format',
+					'se': { 'sce': sce }
+				}}
+		_, rsc = CREATE(cseURL, ORIGINATOR, T.SCH, dct)
+		if rsc == RC.CREATED:
+			DELETE(f'{cseURL}/{schRN}Format', ORIGINATOR)
+		return rsc
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createSCHInvalidSCETooManyFieldsFail(self) -> None:
+		"""	CREATE <SCH> with an sce cron pattern with 8 instead of 7 fields -> Fail """
+		self.assertEqual(self._createSCHWithSCE(['* * 8-18 * * * * *']), RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createSCHInvalidSCEEmptyFail(self) -> None:
+		"""	CREATE <SCH> with an empty sce cron pattern -> Fail """
+		self.assertEqual(self._createSCHWithSCE(['']), RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createSCHInvalidSCEElementFail(self) -> None:
+		"""	CREATE <SCH> with an sce cron pattern with a non-numeric element -> Fail """
+		self.assertEqual(self._createSCHWithSCE(['* * x * * * *']), RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createSCHInvalidSCERangeFail(self) -> None:
+		"""	CREATE <SCH> with an sce cron pattern with an incomplete range -> Fail """
+		self.assertEqual(self._createSCHWithSCE(['* * 8- * * * *']), RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createSCHInvalidSCEOutOfRangeFail(self) -> None:
+		"""	CREATE <SCH> with an sce cron pattern with an hour out of range (25) -> Fail """
+		self.assertEqual(self._createSCHWithSCE(['* * 25 * * * *']), RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createSCHValidSCEYearStep(self) -> None:
+		"""	CREATE <SCH> with an sce cron pattern with a step in the year """
+		self.assertEqual(self._createSCHWithSCE(['* * * * * * */2']), RC.CREATED)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createSCHValidSCEYearRangeStep(self) -> None:
+		"""	CREATE <SCH> with an sce cron pattern with a range with a step in the year """
+		self.assertEqual(self._createSCHWithSCE(['* * * * * * 2020-2030/2']), RC.CREATED)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createSCHValidSCEYearList(self) -> None:
+		"""	CREATE <SCH> with an sce cron pattern with a list of years """
+		self.assertEqual(self._createSCHWithSCE(['* * * * * * 2025,2026,2030']), RC.CREATED)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createSCHValidSCEYearDigits(self) -> None:
+		"""	CREATE <SCH> with sce cron patterns with years of 1, 2, 4, and 5 digits """
+		self.assertEqual(self._createSCHWithSCE(['* * * * * * 1', '* * * * * * 99', '* * * * * * 2026', '* * * * * * 12345']), RC.CREATED)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createSCHInvalidSCEYearLeadingZeroFail(self) -> None:
+		"""	CREATE <SCH> with an sce cron pattern with a year with a leading zero -> Fail """
+		self.assertEqual(self._createSCHWithSCE(['* * * * * * 0099']), RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createSCHInvalidSCEYearZeroFail(self) -> None:
+		"""	CREATE <SCH> with an sce cron pattern with the year 0 -> Fail """
+		self.assertEqual(self._createSCHWithSCE(['* * * * * * 0']), RC.BAD_REQUEST)
+
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
 	def test_createSCHunderCBwithNOCFail(self) -> None:
@@ -743,6 +832,19 @@ def run(testFailFast:bool) -> TestResult:
 		'test_createSCHunderCB',
 		'test_createSCHunderCBTwiceFail',
 		'test_createSCHunderNOD',
+
+		# schedule element format
+		'test_createSCHInvalidSCETooManyFieldsFail',
+		'test_createSCHInvalidSCEEmptyFail',
+		'test_createSCHInvalidSCEElementFail',
+		'test_createSCHInvalidSCERangeFail',
+		'test_createSCHInvalidSCEOutOfRangeFail',
+		'test_createSCHValidSCEYearStep',
+		'test_createSCHValidSCEYearRangeStep',
+		'test_createSCHValidSCEYearList',
+		'test_createSCHValidSCEYearDigits',
+		'test_createSCHInvalidSCEYearLeadingZeroFail',
+		'test_createSCHInvalidSCEYearZeroFail',
 
 		# testing subscriptions with schedule
 		'test_testSCHunderSUBinsideSchedule',

@@ -1971,6 +1971,157 @@ class TestACP(unittest.TestCase):
 		self.assertEqual(rsc, RC.DELETED)
 
 
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_retrieveCINwithInheritedACAPartial(self) -> None:
+		"""	RETRIEVE a <CIN> that inherits an ACP with aca from its parent <CNT>: full -> Fail, partial -> OK """
+
+		DELETE(aeURL, ORIGINATOR)
+		dct = 	{ 'm2m:ae' : {
+			'rn': aeRN, 
+			'api': APPID,
+			'rr': False,
+			'srv': [ RELEASEVERSION ],
+		}}
+		TestACP.ae, rsc = CREATE(cseURL, 'C', T.AE, dct)
+		self.assertEqual(rsc, RC.CREATED)
+		TestACP.originator = findXPath(TestACP.ae, 'm2m:ae/aei')
+
+		dct = 	{ 'm2m:acp': {
+					'rn': acpRN,
+					'pv': {							
+						'acr': [ {
+							'acor': [ 'Cae1' ],	# different originator
+							'acop': Permission.RETRIEVE,
+							'aca': [ 'con', 'lbl' ]
+						}, {
+							'acor': [ TestACP.originator ],	# the AE may create the CIN
+							'acop': Permission.ALL,
+						} ],
+					},
+					'pvs': { 
+						'acr': [ {
+							'acor': [ TestACP.originator ],
+							'acop': Permission.ALL,
+						} ]
+					},
+				}}
+		r, rsc = CREATE(aeURL, TestACP.originator, T.ACP, dct)
+		self.assertEqual(rsc, RC.CREATED, r)
+		acpRi = findXPath(r, 'm2m:acp/ri')
+
+		# Create a CNT with the ACP, and a CIN under it. The CIN inherits the access control from the CNT
+		dct = 	{ 'm2m:cnt' : {
+					'rn': cntRN,
+					'acpi': [ acpRi ]
+				}}
+		r, rsc = CREATE(aeURL, TestACP.originator, T.CNT, dct)
+		self.assertEqual(rsc, RC.CREATED, r)
+		dct = 	{ 'm2m:cin' : {
+					'rn': cinRN,
+					'con': 'test',
+					'lbl': [ 'test' ]
+				}}
+		r, rsc = CREATE(cntURL, TestACP.originator, T.CIN, dct)
+		self.assertEqual(rsc, RC.CREATED, r)
+
+		# Retrieve full resource -> Fail, because not all attributes are allowed
+		r, rsc = RETRIEVE(f'{cntURL}/{cinRN}', 'Cae1')
+		self.assertEqual(rsc, RC.ORIGINATOR_HAS_NO_PRIVILEGE, r)
+
+		# Retrieve only con -> OK
+		r, rsc = RETRIEVE(f'{cntURL}/{cinRN}?atrl=con', 'Cae1')
+		self.assertEqual(rsc, RC.OK, r)
+		self.assertEqual(findXPath(r, 'm2m:cin/con'), 'test', r)
+
+		# Delete the AE+ACP+CNT+CIN again
+		_, rsc = DELETE(f'{aeURL}', TestACP.originator)
+		self.assertEqual(rsc, RC.DELETED)
+
+
+	#
+	#	Invalid accessControlWindow (actw) cron patterns.
+	#	These test that actw is validated. The cron format itself is tested in testSCH.
+	#
+
+	def _createACPWithACTW(self, actw: list[str], inPVS: bool = False) -> RC:
+		"""	Create an <ACP> under the CSEBase with an accessControlWindow, either in *pv* or in *pvs*.
+			If the CREATE succeeds unexpectedly, the <ACP> is deleted again.
+
+			Args:
+				actw: The accessControlWindow patterns.
+				inPVS: Add the accessControlWindow to the *pvs* instead of the *pv*.
+
+			Return:
+				The response status code of the CREATE request.
+		"""
+		acr = { 'acor': [ 'Cae1' ],
+				'acop': Permission.RETRIEVE,
+				'acco': [ { 'actw': actw } ]
+			  }
+		dct = 	{ 'm2m:acp': {
+					'rn': f'{acpRN}ACTW',
+					'pv': {
+						'acr': [ { 'acor': [ ORIGINATOR ], 'acop': Permission.ALL } if inPVS else acr ]
+					},
+					'pvs': {
+						'acr': [ { 'acor': [ ORIGINATOR ], 'acop': Permission.ALL } ] + ([ acr ] if inPVS else [])
+					},
+				}}
+		r, rsc = CREATE(cseURL, ORIGINATOR, T.ACP, dct)
+		if rsc == RC.CREATED:
+			DELETE(f'{cseURL}/{acpRN}ACTW', ORIGINATOR)
+		return rsc
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPInvalidACTWTooFewFieldsFail(self) -> None:
+		"""	Create <ACP> with an actw cron pattern with 6 instead of 7 fields -> Fail """
+		self.assertEqual(self._createACPWithACTW([ '* * 8-18 * * *' ]), RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPInvalidACTWSecondPatternFail(self) -> None:
+		"""	Create <ACP> with a valid and an invalid actw cron pattern -> Fail """
+		self.assertEqual(self._createACPWithACTW([ '* * * * * * *', '* * 8-18 * * *' ]), RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPInvalidACTWInPVSFail(self) -> None:
+		"""	Create <ACP> with an invalid actw cron pattern in the pvs -> Fail """
+		self.assertEqual(self._createACPWithACTW([ '* * 8-18 * * *' ], inPVS=True), RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_updateACPInvalidACTWFail(self) -> None:
+		"""	Update <ACP> with an invalid actw cron pattern -> Fail """
+		dct = 	{ 'm2m:acp': {
+					'rn': f'{acpRN}ACTW',
+					'pv': {
+						'acr': [ { 'acor': [ 'Cae1' ], 'acop': Permission.RETRIEVE } ]
+					},
+					'pvs': {
+						'acr': [ { 'acor': [ ORIGINATOR ], 'acop': Permission.ALL } ]
+					},
+				}}
+		r, rsc = CREATE(cseURL, ORIGINATOR, T.ACP, dct)
+		self.assertEqual(rsc, RC.CREATED, r)
+
+		dct = 	{ 'm2m:acp': {
+					'pv': {
+						'acr': [ { 'acor': [ 'Cae1' ], 
+								   'acop': Permission.RETRIEVE,
+								   'acco': [ { 'actw': [ '* * 8-18 * * *' ] } ]
+								} ]
+					},
+				}}
+		r, rscUpdate = UPDATE(f'{cseURL}/{acpRN}ACTW', ORIGINATOR, dct)
+
+		# Delete the ACP before checking the result, so that it doesn't remain when the UPDATE succeeds
+		_, rsc = DELETE(f'{cseURL}/{acpRN}ACTW', ORIGINATOR)
+		self.assertEqual(rsc, RC.DELETED)
+		self.assertEqual(rscUpdate, RC.BAD_REQUEST, r)
+
+
 # TODO reference a non-acp resource in acpi
 # TODO acod/specialization
 
@@ -2074,6 +2225,7 @@ def run(testFailFast:bool) -> TestResult:
 		'test_createACPwithACACREATECnt',
 		'test_createACPwithACAUPDATECntFail',
 		'test_createACPwithACAUPDATECnt',
+		'test_retrieveCINwithInheritedACAPartial',
 
 		# ACP with acaf tests
 		'test_createACPwithACAFRetrieveCnt',
@@ -2081,6 +2233,12 @@ def run(testFailFast:bool) -> TestResult:
 		# ACP with accessControlWindow
 		'test_createACPwithACTWRetrieveCnt',
 		'test_createACPwithACTWRetrieveCntFail',
+
+		# Invalid accessControlWindow cron patterns. The format itself is tested in testSCH
+		'test_createACPInvalidACTWTooFewFieldsFail',
+		'test_createACPInvalidACTWSecondPatternFail',
+		'test_createACPInvalidACTWInPVSFail',
+		'test_updateACPInvalidACTWFail',
 	])
 
 	# Run tests
