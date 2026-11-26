@@ -136,6 +136,15 @@ ACMEContainerTree {
 		height: 1fr;
 	}
 
+	#tree-tab-resource-access {
+		height: 1fr;
+	}
+
+	#access-view-container {
+		height: 1fr;
+		padding: 0 1 0 1;
+	}
+
 	#tree-tab-diagram-view {
 		display: block;
 		overflow: auto;

@@ -33,6 +33,10 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [MGMT] Added return of attribute, resource type, and flexcontainer policies to the management API.
 - [MGMT] Added support for setting HTTP and WS credentials (basic and auth token) via the management API.
 - [MGMT] Added specific support for username / token authentication for management and structure endpoints.
+- [CONSOLE] Added support for displaying plugin informations in the console output.
+- [CONSOLE] Added support to display access information for individual resources in the console output.
+- [TUI] Updated the TUI to display plugin informations in a status sub-tab.
+- [TUI] Added sub-tab for displaying access information for individual resources in the TUI.
 - [TESTS] Added printing of the current resource tree to verbose output of requests.
 - [TESTS] Added hurl request files for simple (performance) testing.
 - [TESTS] Added support for wildcards in test case names for the `--run-tests` command line argument. This allows to run all test cases that match a certain pattern.

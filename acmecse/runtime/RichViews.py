@@ -889,6 +889,10 @@ Native   : {status['runtime']["threads"]["native"]}'''
 	)
 	"""	Short letters for the permissions, in the order of their bits. F is DISCOVERY ("find"). """
 
+	_accessSourceWidth = 20
+	"""	Width of the *Source* column in the access view. It is fixed, so that the columns don't move
+		when another resource is shown. Longer resource IDs wrap. """
+
 
 	def _permissionString(self, permissions: int) -> str:
 		"""	Return the permissions as a fixed-width string of letters, e.g. "CR-D--".
@@ -976,13 +980,13 @@ Native   : {status['runtime']["threads"]["native"]}'''
 		# Rules
 		inheritedFrom = { rule.inheritedFrom for rule in rules if rule.inheritedFrom }
 		tableRules = Table(row_styles=[ '', L.tableRowStyle ], box=None, expand=True, padding=(0, 1))
-		tableRules.add_column(_markupText('[u]Source[/u]', style=textStyle), no_wrap=True)
-		tableRules.add_column(_markupText('[u]#[/u]', style=textStyle), no_wrap=True, justify='right')
+		tableRules.add_column(_markupText('[u]Source[/u]', style=textStyle), width=self._accessSourceWidth, overflow='fold')	# longer IDs, e.g. remote ACPs, wrap
+		tableRules.add_column(_markupText('[u]#[/u]', style=textStyle), width=2, no_wrap=True, justify='right')
 		tableRules.add_column(_markupText('[u]Originators[/u]', style=textStyle), no_wrap=False, ratio=2)
-		tableRules.add_column(_markupText('[u]CRUDNF[/u]', style=textStyle), no_wrap=True)
+		tableRules.add_column(_markupText('[u]CRUDNF[/u]', style=textStyle), width=6, no_wrap=True)
 		tableRules.add_column(_markupText('[u]Conditions[/u]', style=textStyle), no_wrap=False, ratio=2)
 		if decisions:
-			tableRules.add_column(_markupText('[u]Grants[/u]', style=textStyle), no_wrap=True)
+			tableRules.add_column(_markupText('[u]Grants[/u]', style=textStyle), width=6, no_wrap=True)
 
 		def _decidedBy(rule: AccessRule, decision: AccessDecision) -> bool:
 			"""	Return whether the rule decided the decision. """
@@ -1028,8 +1032,8 @@ Native   : {status['runtime']["threads"]["native"]}'''
 		# Decisions for the originator
 		if decisions:
 			tableDecisions = Table(row_styles=[ '', L.tableRowStyle ], box=None, expand=True, padding=(0, 1))
-			tableDecisions.add_column(_markupText('[u]Permission[/u]', style=textStyle), no_wrap=True)
-			tableDecisions.add_column(_markupText('[u]Access[/u]', style=textStyle), no_wrap=True)
+			tableDecisions.add_column(_markupText('[u]Permission[/u]', style=textStyle), width=10, no_wrap=True)
+			tableDecisions.add_column(_markupText('[u]Access[/u]', style=textStyle), width=7, no_wrap=True)
 			tableDecisions.add_column(_markupText('[u]Reason[/u]', style=textStyle), no_wrap=False, ratio=1)
 			for permission, decision in decisions.items():
 				if decision.reason == AccessReason.ACCESS_CONTROL_ATTRIBUTES_UNCHECKED:

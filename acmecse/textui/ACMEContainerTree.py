@@ -34,6 +34,7 @@ from .ACMEContainerDelete import ACMEContainerDelete
 from .ACMEContainerUpdate import ACMEContainerUpdate
 from .ACMEContainerDiagram import ACMEContainerDiagram
 from .ACMEContainerResourceServices import ACMEContainerResourceServices
+from .ACMEContainerAccess import ACMEContainerAccess
 
 if TYPE_CHECKING:
 	from ..services.Dispatcher import Dispatcher
@@ -219,7 +220,8 @@ class ACMEResourceTree(TextualTree):
 		self.parentContainer.updateResourceView()
 		self.parentContainer.tabs.hide_tab('tree-tab-diagram')
 		self.parentContainer.tabs.hide_tab('tree-tab-requests')
-		self.parentContainer.tabs.hide_tab('tree-tab-services')	
+		self.parentContainer.tabs.hide_tab('tree-tab-services')
+		self.parentContainer.tabs.hide_tab('tree-tab-access')
 		self.parentContainer.tabs.hide_tab('tree-tab-delete')
 		self.parentContainer.tabs.hide_tab('tree-tab-update')
 		self.parentContainer.tabs.hide_tab('tree-tab-create')
@@ -328,6 +330,9 @@ class ACMEContainerTree(Container):
 		self._treeTabServices = TabPane('Services', id = 'tree-tab-services')
 		"""	The services tab. """
 
+		self._treeTabAccess = TabPane('Access', id = 'tree-tab-access')
+		"""	The access rights tab. """
+
 		self._treeTabCreate = TabPane('CREATE', id = 'tree-tab-create')
 		"""	The CREATE request tab. """
 
@@ -346,6 +351,9 @@ class ACMEContainerTree(Container):
 
 		self._treeTabResourceServices = ACMEContainerResourceServices(id = 'tree-tab-resource-services')
 		"""	The services view for the services tab. """
+
+		self._treeTabResourceAccess = ACMEContainerAccess(id = 'tree-tab-resource-access')
+		"""	The access rights view for the access tab. """
 
 		self._treeTabResourceCreate = ACMEContainerCreate(id = 'tree-tab-resource-create')
 		"""	The CREATE view for the CREATE request tab. """
@@ -388,6 +396,9 @@ class ACMEContainerTree(Container):
 
 				with self._treeTabServices:
 					yield self._treeTabResourceServices
+
+				with self._treeTabAccess:
+					yield self._treeTabResourceAccess
 
 				with self._treeTabCreate:
 					yield self._treeTabResourceCreate
@@ -528,11 +539,15 @@ class ACMEContainerTree(Container):
 			# Update the services view
 			self.servicesView.updateResource(self.currentResource)
 
+			# Update the access view. Only render it when it is visible, because this runs access checks
+			self.accessView.updateResource(self.currentResource, render = self.tabs.active == 'tree-tab-access')
+
 			# Update Diagram view
 			try:
 
 				# Show some default tabs
 				self.tabs.show_tab('tree-tab-services')
+				self.tabs.show_tab('tree-tab-access')
 
 				match self.currentResource.ty:
 					case ResourceTypes.CSEBase:
@@ -608,6 +623,7 @@ class ACMEContainerTree(Container):
 					pass
 
 			if ResourceTypes.isVirtualResource(resource.ty):
+				self.tabs.hide_tab('tree-tab-access')	# A virtual resource has no access control of its own
 				self.updateResourceView(error='Virtual resource has no resource view')
 			else:
 				# Add syntax highlighting and add to the view
@@ -625,6 +641,7 @@ class ACMEContainerTree(Container):
 			self.tabs.hide_tab('tree-tab-update')
 			self.tabs.hide_tab('tree-tab-delete')
 			self.tabs.hide_tab('tree-tab-services')
+			self.tabs.hide_tab('tree-tab-access')
 
 			# clear the resource view
 			self.updateResourceView()
@@ -680,6 +697,8 @@ class ACMEContainerTree(Container):
 				pass
 			case 'tree-tab-services':
 				pass
+			case 'tree-tab-access':
+				self.accessView.renderAccess()
 
 		await self.app.updateFooter()	# type:ignore[attr-defined]
 
@@ -735,6 +754,16 @@ class ACMEContainerTree(Container):
 				The resource tree.
 		"""
 		return self._treeView
+
+
+	@property
+	def accessView(self) -> ACMEContainerAccess:
+		"""	Return the access rights view.
+
+			Returns:
+				The access rights view.
+		"""
+		return self._treeTabResourceAccess
 
 
 	@property
