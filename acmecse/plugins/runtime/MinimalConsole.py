@@ -62,5 +62,5 @@ class MinimalConsole(ConsoleBase):
 			 headless=RC.isHeadless or RC.isDebugMode,
 			 catchAll=lambda ch: eventManager.keyboard(EventData(payload=ch)), # type: ignore [attr-defined]
 			 nextKey='#' if self.doStartWithTextUI() else None,
-			 ignoreException=False,
-			)
+			 ignoreException=True,
+			 exceptionHandler=self.handleCommandException)

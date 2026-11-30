@@ -140,6 +140,14 @@ def startup(args:argparse.Namespace, **kwargs:Dict[str, Any]) -> bool:
 	if RC.isDebugMode:
 		L.consoleBanner('Console input is disabled', 'ACME CSE is running in Debug mode', type=LogLevel.WARNING)
 
+	# Shut down gracefully on SIGTERM, e.g. from "kill", systemd, or "docker stop".
+	# Python's default handling of SIGTERM ends the process without running the atexit handler
+	# _shutdown(), so pending database writes would be lost.
+	try:
+		signal.signal(signal.SIGTERM, _handleSIGTERM)
+	except ValueError:	# Only possible in the main thread, e.g. not when the CSE is started from another thread
+		L.isWarn and L.logWarn('Cannot install the SIGTERM handler outside of the main thread')
+
 	# Log the Version, Python and platform version
 
 	L.log(f'ACME oneM2M CSE Version: {C.version}')
@@ -331,6 +339,19 @@ def shutdown() -> None:
 	
 	if runsInIPython():
 		L.console('CSE shut down complete', nlb=True)
+
+
+def _handleSIGTERM(signum: int, frame: Any) -> None:
+	"""	Handle SIGTERM like the quit command of the console: raise *SystemExit* in the main thread.
+		This also interrupts a blocking console key read. The atexit handler `_shutdown()` then
+		shuts down the CSE and closes the databases.
+
+		Args:
+			signum: The signal number.
+			frame: The current stack frame. Ignored.
+	"""
+	L.isInfo and L.log('Received SIGTERM')
+	sys.exit(0)
 
 
 @atexit.register

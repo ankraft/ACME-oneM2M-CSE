@@ -19,7 +19,6 @@
 
 from __future__ import annotations
 from typing import cast, Optional, Any, Callable, Tuple, TYPE_CHECKING
-import os
 import webbrowser
 
 from rich.live import Live
@@ -251,9 +250,11 @@ class Console(ConsoleBase):
 			 headless=RC.isHeadless or RC.isDebugMode,
 			 catchAll=lambda ch: eventManager.keyboard(EventData(payload=ch)), # type: ignore [attr-defined]
 			 nextKey='#' if self.doStartWithTextUI() else None,
-			 ignoreException=False,
-			 exceptionHandler=lambda ch: L.setEnableScreenLogging(True))
+			 ignoreException=True,
+			 exceptionHandler=self.handleCommandException)
 		self.cseShutdown()
+
+
 
 	##############################################################################
 	#
