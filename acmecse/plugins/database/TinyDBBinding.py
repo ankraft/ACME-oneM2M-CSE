@@ -183,7 +183,7 @@ class TinyDBBinding(DBBinding):
 		self.cacheSize = Configuration.database_tinydb_cacheSize
 		""" Size of the cache for the TinyDB tables. """
 
-		self.writeDelay = Configuration.database_tinydb_cacheSize
+		self.writeDelay = Configuration.database_tinydb_writeDelay
 		""" Delay for writing to the database. """
 
 		L.isDebug and L.logDebug(f'Cache Size: {self.cacheSize:d}')
