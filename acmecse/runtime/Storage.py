@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 from typing import Callable, cast, List, Optional, Sequence, Tuple, Any, TYPE_CHECKING
+
 from ..etc.Types import ResourceTypes, JSON, Operation, ResponseStatusCode, OriginatorType
 from ..etc.ResponseStatusCodes import NOT_FOUND, INTERNAL_SERVER_ERROR, CONFLICT
 from ..etc.DateUtils import utcTime, fromDuration
@@ -143,8 +144,9 @@ class Storage(metaclass=Singleton):
 			Return:
 				Always True.
 		"""
-		self.db.closeDB()
-		self.db = None
+		if getattr(self, 'db', None):	# The database may not be open yet, e.g. when shutting down during startup
+			self.db.closeDB()
+			self.db = None
 		L.isInfo and L.log('Storage shut down')
 		return True
 
@@ -194,16 +196,23 @@ class Storage(metaclass=Singleton):
 			L.logErr(f'Error validating data files. Error in {dbFile} database.', exc = e)
 			return False
 		return True
-	
+
+
+	#########################################################################
+	##
+	##	Backup Handling
+	##
 
 	def backupDB(self) -> bool:
-		"""	Creating a backup from the DB to a sub directory.
+		"""	Create a backup of the database in the backup directory.
+
+			How the backup is stored, and whether backups are supported at all, is up to the database binding.
 
 			Return:
 				Boolean indicating the success of the backup operation.
 		"""
 		return self.db.backupDB(Configuration.database_backupPath)
-		
+
 
 	#########################################################################
 	##

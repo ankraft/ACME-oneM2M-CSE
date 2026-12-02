@@ -41,7 +41,10 @@ class DBBinding(ABC):
 	@abstractmethod
 	def backupDB(self, dir:str) -> bool:
 		"""	Backup the database to a directory.
-		
+
+			How the backup is stored in that directory is up to the binding. A binding that
+			doesn't support backups just returns True.
+
 			Args:
 				dir: The directory to backup to.
 

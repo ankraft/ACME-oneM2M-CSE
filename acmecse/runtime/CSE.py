@@ -13,10 +13,10 @@
 """
 
 from __future__ import annotations
-from typing import Dict, Any, cast
+from typing import Dict, Any, Callable, cast
 
-import atexit, argparse, sys, platform, os, signal, platform
-from threading import Lock
+import atexit, argparse, sys, platform, os, signal, time
+from threading import RLock
 
 from ..helpers.BackgroundWorker import BackgroundWorkerPool
 from ..etc.Constants import Constants as C, RuntimeConstants as RC
@@ -98,7 +98,7 @@ validator:Validator = Validator()
 
 # Global variables to hold various (configuation) values.
 
-_cseResetLock = Lock()
+_cseResetLock = RLock()
 """ Internal CSE's lock when resetting. """
 
 
@@ -251,7 +251,6 @@ def startup(args:argparse.Namespace, **kwargs:Dict[str, Any]) -> bool:
 		#
 		# When this fails, we cannot continue with the CSE startup
 		if not importer.importPolicies() or not importer.importScripts():
-			RC.cseStatus = CSEStatus.STOPPED
 			return False
 		
 		# At this point we may have to update the <CSEBase> resource because the configuration of the CSE
@@ -262,21 +261,17 @@ def startup(args:argparse.Namespace, **kwargs:Dict[str, Any]) -> bool:
 		pluginManager.start(excludedTags=['acme'])
 
 		# event.cseBootstrap()	# Send an event that the CSE bootstrap finished. This is executed after all components are initialized and started, but before importing policies and scripts.
-		
-		
+
+	# Note: In case of an error the status stays STARTING. When the program ends, _shutdown() then
+	# stops the components that were already started, and closes the database.
 	except ResponseException as e:
 		L.logErr(f'Error during startup: {e.dbg}')
-		RC.cseStatus = CSEStatus.STOPPED
 		return False
 	except KeyError as e:
 		L.logErr(f'Error during startup: {e}')
-		import traceback
-		traceback.print_exc()
-		RC.cseStatus = CSEStatus.STOPPED
 		return False
 	except (DependencyError, ValueError) as e:
 		L.logErr(f'Error during startup: {e}')
-		RC.cseStatus = CSEStatus.STOPPED
 		return False
 	except PluginTimeoutError as e:
 		L.logErr(f'Plugin timeout error during startup: {e}')
@@ -284,15 +279,14 @@ def startup(args:argparse.Namespace, **kwargs:Dict[str, Any]) -> bool:
 		forceShutdown()	
 	except ConfigurationError as e:
 		Configuration._error(str(e))
-		RC.cseStatus = CSEStatus.STOPPED
 		return False
 	except Exception as e:
 		L.logErr(f'Error during startup: {e}', exc=e)
-		RC.cseStatus = CSEStatus.STOPPED
 		return False
-	except Exception as e:
-		L.logErr(f'Error during startup: {e}', exc=e)
-		RC.cseStatus = CSEStatus.STOPPED
+	except KeyboardInterrupt:
+		# Ctrl-C during startup. This is not an error. The status stays STARTING, so that the CSE
+		# is shut down properly, and the database is closed, when the program ends.
+		L.isInfo and L.log('CSE startup interrupted')
 		return False
 
 	# Enable log queuing
@@ -351,15 +345,35 @@ def _handleSIGTERM(signum: int, frame: Any) -> None:
 			frame: The current stack frame. Ignored.
 	"""
 	L.isInfo and L.log('Received SIGTERM')
+	_waitForReset()	# Wait here, before the interpreter shuts down, so that a running reset can still finish normally
 	sys.exit(0)
+
+
+def _waitForReset() -> None:
+	"""	Wait until a running CSE reset has finished.
+
+		The lock is reentrant, so this doesn't block if the reset runs in the current thread,
+		e.g. when the reset itself ended the program.
+	"""
+	if RC.cseStatus == CSEStatus.RESETTING:
+		L.isInfo and L.log('Waiting for the CSE reset to finish')
+		with _cseResetLock:
+			pass
 
 
 @atexit.register
 def _shutdown() -> None:
 	"""	Shutdown the CSE, e.g. when receiving a keyboard interrupt or at the end of the programm run.
 	"""
-	if RC.cseStatus not in [CSEStatus.RUNNING, CSEStatus.SHUTTINGDOWNRESTART]:
+	if RC.cseStatus not in [CSEStatus.RUNNING, CSEStatus.SHUTTINGDOWNRESTART, CSEStatus.STARTING, CSEStatus.RESETTING]:
+		# Nothing to shut down, e.g. after a failed startup or a completed shutdown. 
+		# But write the log messages that are still in the queue.
+		L.logger and L.finit()
 		return
+
+	# Let a running reset finish first, so that it doesn't work on a database that is being closed.
+	_waitForReset()
+
 	L.console('CSE shutting down now', nlb=True)
 	
 	# The status STOPPINGRESTART is used to indicate that the CSE is shutting down to restart.
@@ -369,37 +383,48 @@ def _shutdown() -> None:
 	RC.cseStatus = CSEStatus.SHUTTINGDOWN
 	L.queueOff()
 	L.isInfo and L.log('CSE shutting down')
+
+	def _step(name:str, func:Callable[[], Any]) -> None:
+		"""	Run a single shutdown step. An error in one step must not prevent the following steps, 
+			especially closing the database. This happens e.g. when the CSE is stopped during startup
+			and some components aren't initialized yet.
+		"""
+		try:
+			func()
+		except Exception as e:
+			if _cseStatus == CSEStatus.STARTING:
+				L.isDebug and L.logDebug(f'Error during shutdown ({name}) while starting up: {e}')
+			else:
+				L.logErr(f'Error during shutdown ({name}): {e}', exc=e)
+
 	if eventManager:	# send shutdown event
-		eventManager.cseShutdown() 	# type: ignore
+		_step('shutdown event', eventManager.cseShutdown) 	# type: ignore
 	
-	# Indicate the pluginManager that we are now shutting down
-	pluginManager and pluginManager.shutdownStarted()	
+	if pluginManager:
+		# Indicate the pluginManager that we are now shutting down
+		_step('plugins', pluginManager.shutdownStarted)
 
-	# Shutdown any non-ACME plugins
-	pluginManager and pluginManager.stop(excludedTags=['acme'])
+		# Shutdown any non-ACME plugins
+		_step('plugins', lambda: pluginManager.stop(excludedTags=['acme']))
 
-	# shutdown the services
-	# Stop all the plugins, except the database plugins, which are needed during shutdown 
-	# This leaves only the database plugins running
-	pluginManager and pluginManager.stop(tags=['acme', 'ui'])
-	pluginManager and pluginManager.stop(tags=['acme', 'remote'])
-	pluginManager and pluginManager.stop(tags=['acme', 'interceptor'])
-	pluginManager and pluginManager.stop(tags=['acme', 'core'])
+		# Stop all the plugins, except the database plugins, which are needed during shutdown 
+		# This leaves only the database plugins running
+		_step('plugins', lambda: pluginManager.stop(tags=['acme', 'ui']))
+		_step('plugins', lambda: pluginManager.stop(tags=['acme', 'remote']))
+		_step('plugins', lambda: pluginManager.stop(tags=['acme', 'interceptor']))
+		_step('plugins', lambda: pluginManager.stop(tags=['acme', 'core']))
 
-	script and script.shutdown()
-	notification and notification.shutdown()
-	request and request.shutdown()
-	dispatcher and dispatcher.shutdown()
-	security and security.shutdown()
-	validator and validator.shutdown()
-	registration and registration.shutdown()
+	# Shutdown the services and the storage
+	for service in (script, notification, request, dispatcher, security, validator, registration, storage):
+		if service:
+			_step(type(service).__name__, service.shutdown)
 
-	storage  and storage.shutdown()
-	pluginManager and pluginManager.stop(tags=['acme', 'database'])
-	pluginManager and pluginManager.stop(tags=['acme', 'bindings'])
+	if pluginManager:
+		_step('plugins', lambda: pluginManager.stop(tags=['acme', 'database']))
+		_step('plugins', lambda: pluginManager.stop(tags=['acme', 'bindings']))
 
-	# This shutdowns all plugins, stopping the ones that are still running
-	pluginManager and pluginManager.shutdown()	
+		# This shutdowns all plugins, stopping the ones that are still running
+		_step('plugins', pluginManager.shutdown)
 
 	L.isInfo and L.log('CSE shut down complete')
 	L.console('CSE shut down complete', nlb=True)
@@ -515,11 +540,17 @@ def run() -> None:
 		Raises:
 			TimeoutError: If the CSE does not start within the specified time.
 	"""
-	if waitFor(Configuration.cse_operation_startup_delay * 3, lambda: RC.cseStatus==CSEStatus.RUNNING):
+	timeout = Configuration.cse_operation_startup_delay * 3
+	startTime = time.time()
+	if waitFor(timeout, lambda: RC.cseStatus==CSEStatus.RUNNING):
 		if console:
 			console.run()
+	elif time.time() - startTime < timeout:
+		# waitFor() only returns early when it was interrupted, e.g. by Ctrl-C. This is not an error.
+		# The CSE is shut down when the program ends.
+		L.isInfo and L.log('CSE startup interrupted')
 	else:
-		raise TimeoutError(L.logErr(f'CSE did not start within {Configuration.cse_operation_startup_delay * 3} seconds'))
+		raise TimeoutError(L.logErr(f'CSE did not start within {timeout} seconds'))
 
 
 @provide('acmecse.runtime.CSE.setConsole')

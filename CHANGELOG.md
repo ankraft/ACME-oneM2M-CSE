@@ -28,6 +28,10 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [CSE] Added update of some attributes of the &lt;CSEBase> resource after startup or reset to reflect any configuration changes. Thanks to SeungMyeong Jeong for the idea.
 - [CSE] Added and much improved support for release version indicator (rvi) based attribute validation, including recursive removal of invalid attributes from sent requests and responses. This is an ESTIMED project contribution.
 - [CSE] Added validation for point-of-access (poa) attributes to ensure it contains a valid POA URL.
+- [DATABASE] Much improved handling of database backups and backup generations, including support for periodic backups and removal of old backups. This is an ESTIMED project contribution.
+- [DATABASE] Added the configuration settings [database] *backupCount* and *backupInterval*. This is an ESTIMED project contribution.
+- [DATABASE] Improved support for atomic *TinyDB* database file writes. This is an ESTIMED project contribution.
+- [DATABASE] Database files that could not be written, e.g. because the disk is full, are kept in memory and the write is retried periodically. This is an ESTIMED project contribution.
 - [MGMT] Added reloading of HTTP and WebSocket authentication credentials to the management API.
 - [MGMT] Added support for retrieving basic and auth token information via the management API.
 - [MGMT] Added return of attribute, resource type, and flexcontainer policies to the management API.
@@ -53,9 +57,11 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [CSE] Fixed wrong file names for TinyDB database files. This was introduced in the last release. THIS IS A BREAKING CHANGE. Old database files must be renamed to the correct format which is `<db>-<SP-ID>-<CSE-ID>.json`. 
 - [CSE] The onboarding process now gives every CSE access for registering to a CSE. The value for the [cse.registration].allowedCSROriginators setting is now `/*`.
 - [CSE] Refactored the security access checking mechanism to use the new `checkAccess` method that simplifies checks by using exceptions instead of manual conditionals.
+- [DATABASE] Database backups are now stored in sub-directories of the backup directory, named by the UTC time of the backup. This is an ESTIMED project contribution.
 
 ### Fixed
 - [CSE] Fixed &lt;ACP> *accessControlOriginators* wildcard matching to follow TS-0003's rules: a "*" no longer matches across a "/", and matching is now aware of absolute, SP-relative, and CSE-relative addressing. Added validation to reject a "*" that is not the last character of a segment. Added test cases for this.
+- [CSE] Fixed the access check for inherited ACPs, which did not pass the request and the target resource to the parent's check.
 - [CSE] Fixed validation of the *resourceName*, *resourceID*, and *parentID* attributes to reject invalid characters.
 - [CSE] Fixed AE-ID recognition to allow "/Sabc" as a valid AE-ID, but not "/Cabc". 
 - [CSE] Fixed missing RETRIEVE permission check when creating a &lt;subscription> resource. Added a test case for this.   
@@ -65,8 +71,14 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [CSE] Fixed a potential crash of an IN-CSE instance when a child CSE is unregistering.
 - [CSE] Fixed potential crash when using interpolation variables in the configuration file that target undefined or missing options. Thanks to Likhith Kanigolla for reporting this issue.
 - [CSE] Corrected the wrong string enum format for the *contentSerialization* attribute in the &lt;CSEBase> and &lt;remoteCSE> resources. Improved validation and handling of this attribute throughout the CSE. Thanks to Likhith Kanigolla for reporting this issue.
+- [CSE] Fixed the validation of the year in schedule (cron) patterns to accept any year.
+- [CSE] Fixed wrongly assigned *writeDelay* configuration setting.
+- [CSE] Fixed that the CSE was not shut down properly, and the database not closed, when it was stopped during startup, during a reset, or after a startup error. A SIGTERM during a reset could leave a database from which the CSE could not start anymore.
+- [CSE] The *actw* attribute is now correctly validated.
+- [DATABASE] Fixed several issues in the buffered TinyDB storage: a change right after opening a database, or during a write, could be written late, and closing a database used a busy wait. This is an ESTIMED project contribution.
 - [WEB] Fixed wrong handling of the http root path in the web UI and especially in the REST UI. Thanks to Yann Garcia for reporting this issue.
-- [MISC] Improved handling of console command exceptions and better SIGTERM handling. This is an ESTIMED project contribution.
+- [MISC] Improved handling of console command exceptions and better SIGTERM signal handling to ensure graceful shutdown of the CSE. This is an ESTIMED project contribution.
+
 
 ### Removed
 

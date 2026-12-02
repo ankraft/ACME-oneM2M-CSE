@@ -1071,9 +1071,31 @@ Settings in this section are listed under the `[database]` section.
 
 
 
+# database.backupCount
+
+This setting specifies the number of database backups to keep. After a new backup was made, the oldest backups are removed.
+
+A value of 0 disables database backups.
+
+The default value is `3`.
+
+
+
+# database.backupInterval
+
+This setting specifies the interval for periodic database backups, in minutes. A backup is always made when the CSE starts.
+
+A value of 0 means that backups are only made at startup.
+
+The default value is `0`.
+
+
+
 # database.backupPath
 
-This setting specifies the path to the CSE's database backup files. 
+This setting specifies the path to the CSE's database backup files. Each backup is stored in its own sub-directory, which is named by the UTC time of the backup, e.g. `20261130T142530Z`.
+
+Other files and directories in this directory are not changed or removed by the CSE, but a warning is logged at startup.
 
 **Attention**: Database backups are not supported for the in-memory and postgreSQL databases.
 

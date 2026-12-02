@@ -678,10 +678,19 @@ type=${basic.config:databaseType}
 ; Reset the databases on startup. See also command line argument --db-reset
 ; Default: False
 resetOnStartup=false
-; The directory for a backup of the database files.
+; The directory for backups of the database files. Each backup is stored in its own
+; sub-directory, named by the UTC time of the backup.
 ; Database backups are not supported for the memory database and postgreSQL.
 ; Default: ./data/backup
 backupPath=${basic.config:baseDirectory}/data/backup
+; The number of backups to keep. Older backups are removed after a new backup was made.
+; A value of 0 disables backups.
+; Default: 3
+backupCount=3
+; The interval for periodic backups, in minutes. A backup is always made at startup.
+; A value of 0 means that backups are only made at startup.
+; Default: 0
+backupInterval=0
 
 
 [database.tinydb]

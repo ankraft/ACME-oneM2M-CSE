@@ -12,14 +12,16 @@
 from __future__ import annotations
 from typing import Optional, Callable, Sequence, Tuple, cast
 
-import shutil, os
+import os, re, shutil
+from datetime import datetime, timezone
 from threading import Lock
-from pathlib import Path
 
 from acmecse.etc.Types import JSON, ResourceTypes, OriginatorType
 from acmecse.etc.Constants import RuntimeConstants as RC
+from acmecse.etc.Utils import writeFileDurably, fsyncDirectory
 from acmecse.helpers.TinyDBBufferedStorage import TinyDBBufferedStorage
 from acmecse.helpers.TinyDBBetterTable import TinyDBBetterTable
+from acmecse.helpers.BackgroundWorker import BackgroundWorkerPool
 
 from acmecse.runtime.DBBinding import DBBinding
 from acmecse.runtime.Logging import Logging as L
@@ -60,6 +62,12 @@ _requests = 'requests'
 _schedules = 'schedules'
 """ Name of the schedules table. """
 
+_backupNamePattern = re.compile(r'^\d{8}T\d{6}Z(-\d+)?$')
+""" Pattern for the names of the backup directories, e.g. *20261130T142530Z*. A suffix is added if a name already exists. """
+
+_backupWorkerName = 'databaseBackupWorker'
+""" Name of the background worker for periodic database backups. """
+
 
 @plugin(property='tinyDBBinding', tags=['acme', 'database'])
 class TinyDBBinding(DBBinding):
@@ -83,6 +91,8 @@ class TinyDBBinding(DBBinding):
 		'lockRequests',
 		'lockSchedules',
 		'lockOriginators',
+		'lockBackup',
+		'closed',
 
 		'fileResources',
 		'fileIdentifiers',
@@ -165,6 +175,12 @@ class TinyDBBinding(DBBinding):
 
 		self.lockOriginators = Lock()
 		""" Lock for the originators. """
+
+		self.lockBackup = Lock()
+		""" Lock to prevent that two backups run at the same time, and that the DB is closed during a backup. """
+
+		self.closed = False
+		""" Indicator that the databases are closed. """
 
 		L.isInfo and L.log('TinyDBBinding initialized')
 
@@ -259,31 +275,31 @@ class TinyDBBinding(DBBinding):
 			#	Open/Create databases
 			#
 
-			self.dbResources = TinyDB(self.fileResources, storage=TinyDBBufferedStorage, write_delay=self.writeDelay)
+			self.dbResources = TinyDB(self.fileResources, storage=TinyDBBufferedStorage, write_delay=self.writeDelay, logger=self._storageLogger)
 			""" The TinyDB database for the resources table."""
 
-			self.dbIdentifiers = TinyDB(self.fileIdentifiers, storage=TinyDBBufferedStorage, write_delay=self.writeDelay)
+			self.dbIdentifiers = TinyDB(self.fileIdentifiers, storage=TinyDBBufferedStorage, write_delay=self.writeDelay, logger=self._storageLogger)
 			""" The TinyDB database for the identifiers table."""
 
-			self.dbSubscriptions = TinyDB(self.fileSubscriptions, storage=TinyDBBufferedStorage, write_delay=self.writeDelay)
+			self.dbSubscriptions = TinyDB(self.fileSubscriptions, storage=TinyDBBufferedStorage, write_delay=self.writeDelay, logger=self._storageLogger)
 			""" The TinyDB database for the subscriptions table."""
 
-			self.dbBatchNotifications = TinyDB(self.fileBatchNotifications, storage=TinyDBBufferedStorage, write_delay=self.writeDelay)
+			self.dbBatchNotifications = TinyDB(self.fileBatchNotifications, storage=TinyDBBufferedStorage, write_delay=self.writeDelay, logger=self._storageLogger)
 			""" The TinyDB database for the batchNotifications table."""
 
-			self.dbStatistics = TinyDB(self.fileStatistics, storage=TinyDBBufferedStorage, write_delay=self.writeDelay)
+			self.dbStatistics = TinyDB(self.fileStatistics, storage=TinyDBBufferedStorage, write_delay=self.writeDelay, logger=self._storageLogger)
 			""" The TinyDB database for the statistics table."""
 
-			self.dbActions = TinyDB(self.fileActions, storage=TinyDBBufferedStorage, write_delay=self.writeDelay)
+			self.dbActions = TinyDB(self.fileActions, storage=TinyDBBufferedStorage, write_delay=self.writeDelay, logger=self._storageLogger)
 			""" The TinyDB database for the actions table."""
 
-			self.dbRequests = TinyDB(self.fileRequests, storage=TinyDBBufferedStorage, write_delay=self.writeDelay)
+			self.dbRequests = TinyDB(self.fileRequests, storage=TinyDBBufferedStorage, write_delay=self.writeDelay, logger=self._storageLogger)
 			""" The TinyDB database for the requests table."""
 
-			self.dbSchedules = TinyDB(self.fileSchedules, storage=TinyDBBufferedStorage, write_delay=self.writeDelay)
+			self.dbSchedules = TinyDB(self.fileSchedules, storage=TinyDBBufferedStorage, write_delay=self.writeDelay, logger=self._storageLogger)
 			""" The TinyDB database for the schedules table."""
 
-			self.dbOriginators = TinyDB(self.fileOriginators, storage=TinyDBBufferedStorage, write_delay=self.writeDelay)
+			self.dbOriginators = TinyDB(self.fileOriginators, storage=TinyDBBufferedStorage, write_delay=self.writeDelay, logger=self._storageLogger)
 			""" The TinyDB database for the originators table."""
 
 		
@@ -362,67 +378,285 @@ class TinyDBBinding(DBBinding):
 		self.originatorsQuery = Query()
 		""" The TinyDB query object for the originators table."""
 
+		#
+		#	Backups
+		#
+
+		if self._backupEnabled():
+			self._checkBackupDirectory(Configuration.database_backupPath)
+
+			# Start periodic backups. The first backup is made by the Storage manager at startup.
+			if Configuration.database_backupInterval > 0:
+				L.isDebug and L.logDebug(f'Starting periodic database backups every {Configuration.database_backupInterval} minutes')
+				BackgroundWorkerPool.newWorker(Configuration.database_backupInterval * 60, 
+											   self._backupWorker, 
+											   _backupWorkerName, 
+											   startWithDelay=True).start()
+
+
+	def _storageLogger(self, level:int, msg:str) -> None:
+		"""	Log a message from the TinyDB storage driver.
+
+			Args:
+				level: The log level of the *logging* module.
+				msg: The message.
+		"""
+		L.logWithLevel(level, msg, stackOffset=2)
+
 
 	def closeDB(self) -> None:
+		if self.closed:	# Already closed, e.g. after a failed startup backup. Closing twice would block.
+			return
 		L.isInfo and L.log('Closing DBs')
-		with self.lockResources:
-			self.dbResources.close()
-		with self.lockIdentifiers:
-			self.dbIdentifiers.close()
-		with self.lockSubscriptions:
-			self.dbSubscriptions.close()
-		with self.lockBatchNotifications:
-			self.dbBatchNotifications.close()
-		with self.lockStatistics:
-			self.dbStatistics.close()
-		with self.lockActions:
-			self.dbActions.close()
-		with self.lockRequests:
-			self.dbRequests.close()
-		with self.lockSchedules:
-			self.dbSchedules.close()
-		with self.lockOriginators:
-			self.dbOriginators.close()
+		BackgroundWorkerPool.stopWorkers(_backupWorkerName)
+		with self.lockBackup:	# Wait for a running backup to finish
+			if self.closed:		# Closed by another thread in the meantime
+				return
+			self.closed = True
+			with self.lockResources:
+				self.dbResources.close()
+			with self.lockIdentifiers:
+				self.dbIdentifiers.close()
+			with self.lockSubscriptions:
+				self.dbSubscriptions.close()
+			with self.lockBatchNotifications:
+				self.dbBatchNotifications.close()
+			with self.lockStatistics:
+				self.dbStatistics.close()
+			with self.lockActions:
+				self.dbActions.close()
+			with self.lockRequests:
+				self.dbRequests.close()
+			with self.lockSchedules:
+				self.dbSchedules.close()
+			with self.lockOriginators:
+				self.dbOriginators.close()
 
 
 	def purgeDB(self) -> None:
 		L.isInfo and L.log('Purging DBs')
-		self.tabResources.truncate()
-		self.tabIdentifiers.truncate()
-		self.tabChildResources.truncate()
-		self.tabStructuredIDs.truncate()
-		self.tabSubscriptions.truncate()
-		self.tabBatchNotifications.truncate()
-		self.tabStatistics.truncate()
-		self.tabActions.truncate()
-		self.tabRequests.truncate()
-		self.tabSchedules.truncate()
-		self.tabOriginators.truncate()
+		with self.lockResources:
+			self.tabResources.truncate()
+		with self.lockIdentifiers:
+			self.tabIdentifiers.truncate()
+		with self.lockChildResources:
+			self.tabChildResources.truncate()
+		with self.lockStructuredIDs:
+			self.tabStructuredIDs.truncate()
+		with self.lockSubscriptions:
+			self.tabSubscriptions.truncate()
+		with self.lockBatchNotifications:
+			self.tabBatchNotifications.truncate()
+		with self.lockStatistics:
+			self.tabStatistics.truncate()
+		with self.lockActions:
+			self.tabActions.truncate()
+		with self.lockRequests:
+			self.tabRequests.truncate()
+		with self.lockSchedules:
+			self.tabSchedules.truncate()
+		with self.lockOriginators:
+			self.tabOriginators.truncate()
 	
 
+	#
+	#	Backups
+	#
+
 	def backupDB(self, dir:str) -> bool:
-		if not self.path:
-			L.isDebug and L.logDebug('In-memory database backup is not supported. Skipping.')
+		"""	Create a backup of the database in a new sub-directory of the backup directory.
+
+			The backup is first written to a temporary directory, which is renamed when the
+			backup is complete. Afterwards, the oldest backups are removed so that only
+			*[database]:backupCount* backups are kept.
+
+			Args:
+				dir: The backup directory. It is created if it does not exist.
+
+			Return:
+				Boolean indicating the success of the backup operation. If backups are disabled
+				or the database is in memory, True is returned.
+		"""
+		if not self._backupEnabled():
 			return True
 		
-		L.isDebug and L.logDebug(f'Creating DB backup in directory: {dir}')
-		# Create the directory if it does not exist
-		os.makedirs(dir, exist_ok = True)
+		with self.lockBackup:
+			if self.closed:
+				return True
+			tmpDir = None
+			try:
+				os.makedirs(dir, exist_ok=True)
+				self._removeIncompleteBackups(dir)
 
-		for fn in [	self.fileResources,
-					self.fileIdentifiers,
-					self.fileSubscriptions,
-					self.fileBatchNotifications,
-					self.fileStatistics,
-					self.fileActions,
-					self.fileRequests,
-					self.fileSchedules,
-					self.fileOriginators
-				  ]:
-			if Path(fn).is_file():
-				shutil.copy2(fn, dir)
-		L.isDebug and L.logDebug('DB backup done')
+				# Determine a new, unique name for the backup directory
+				name = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+				backupDir = os.path.join(dir, name)
+				count = 0
+				while os.path.exists(backupDir) or os.path.exists(f'{backupDir}.tmp'):
+					count += 1
+					backupDir = os.path.join(dir, f'{name}-{count}')
+				tmpDir = f'{backupDir}.tmp'
+
+				# Write the backup into the temporary directory, then rename it
+				L.isDebug and L.logDebug(f'Creating database backup: {backupDir}')
+				os.makedirs(tmpDir)
+				self._writeBackup(tmpDir)
+				os.rename(tmpDir, backupDir)
+				tmpDir = None
+				fsyncDirectory(dir)
+				L.isInfo and L.log(f'Database backup created: {backupDir}')
+
+			except Exception as e:
+				L.logErr(f'Cannot create database backup in {dir}: {e}', exc=e)
+				if tmpDir:
+					shutil.rmtree(tmpDir, ignore_errors=True)
+				return False
+
+			self._removeOldBackups(dir, Configuration.database_backupCount)
+			return True
+
+
+	def _backupEnabled(self) -> bool:
+		"""	Check whether database backups are enabled. Backups are only supported for the
+			file-based database, not for the in-memory database.
+
+			Return:
+				True if backups should be made.
+		"""
+		return Configuration.database_backupCount > 0 and bool(self.path)
+
+
+	def _backupWorker(self) -> bool:
+		"""	Background worker for periodic database backups.
+
+			Return:
+				Always True, so that the worker continues even if a backup failed.
+		"""
+		self.backupDB(Configuration.database_backupPath)
 		return True
+
+
+	def _writeBackup(self, dir:str) -> None:
+		"""	Write the backup files of all databases to a directory.
+
+			The data is taken from memory, not copied from the database files. All table locks are
+			held while the data is serialized, so that the backup files belong to the same moment.
+			The files are written after the locks are released.
+
+			Args:
+				dir: The existing, empty directory to write the backup files to.
+
+			Raises:
+				Exception: Any error while writing the files.
+		"""
+		databases = [ (self.fileResources, self.dbResources),
+					  (self.fileIdentifiers, self.dbIdentifiers),
+					  (self.fileSubscriptions, self.dbSubscriptions),
+					  (self.fileBatchNotifications, self.dbBatchNotifications),
+					  (self.fileStatistics, self.dbStatistics),
+					  (self.fileActions, self.dbActions),
+					  (self.fileRequests, self.dbRequests),
+					  (self.fileSchedules, self.dbSchedules),
+					  (self.fileOriginators, self.dbOriginators) ]
+
+		# Take all table locks, always in this order. No other method holds more than one
+		# of these locks at a time, so this cannot deadlock.
+		locks = [ self.lockResources,
+				  self.lockIdentifiers,
+				  self.lockChildResources,
+				  self.lockStructuredIDs,
+				  self.lockSubscriptions,
+				  self.lockBatchNotifications,
+				  self.lockStatistics,
+				  self.lockActions,
+				  self.lockRequests,
+				  self.lockSchedules,
+				  self.lockOriginators ]
+		snapshots:list[Tuple[str, str, Optional[str]]] = []	# filename, data, encoding
+		for lock in locks:
+			lock.acquire()
+		try:
+			for fn, db in databases:
+				storage = cast(TinyDBBufferedStorage, db.storage)
+				snapshots.append((fn, storage.snapshot(), storage.encoding))
+		finally:
+			for lock in reversed(locks):
+				lock.release()
+
+		# Write the files outside of the locks
+		for fn, data, encoding in snapshots:
+			writeFileDurably(os.path.join(dir, os.path.basename(fn)), data, encoding)
+		fsyncDirectory(dir)
+
+
+	def _listBackups(self, dir:str) -> list[str]:
+		"""	Return the names of the complete backups in the backup directory.
+
+			Args:
+				dir: The backup directory.
+
+			Return:
+				The names of the backup directories, oldest first.
+		"""
+		return sorted([ entry.name 
+				  		for entry in os.scandir(dir) 
+						if entry.is_dir() and _backupNamePattern.match(entry.name) ])
+
+
+	def _removeOldBackups(self, dir:str, keep:int) -> None:
+		"""	Remove the oldest backups, so that only *keep* backups remain.
+
+			Errors are logged, but don't fail the backup.
+
+			Args:
+				dir: The backup directory.
+				keep: The number of backups to keep.
+		"""
+		try:
+			backups = self._listBackups(dir)
+		except Exception as e:
+			L.logErr(f'Cannot list database backups in {dir}: {e}', exc=e)
+			return
+		for name in backups[:-keep]:
+			L.isDebug and L.logDebug(f'Removing old database backup: {name}')
+			try:
+				shutil.rmtree(os.path.join(dir, name))
+			except Exception as e:
+				L.logErr(f'Cannot remove old database backup {name}: {e}', exc=e)
+
+
+	def _removeIncompleteBackups(self, dir:str) -> None:
+		"""	Remove temporary backup directories from interrupted backups.
+
+			Args:
+				dir: The backup directory.
+		"""
+		for entry in os.scandir(dir):
+			if entry.is_dir() and entry.name.endswith('.tmp') and _backupNamePattern.match(entry.name[:-4]):
+				L.isWarn and L.logWarn(f'Removing incomplete database backup from an interrupted backup: {entry.name}')
+				shutil.rmtree(entry.path, ignore_errors=True)
+
+
+	def _checkBackupDirectory(self, dir:str) -> None:
+		"""	Log a warning if the backup directory contains files or directories that are not
+			managed by the CSE, e.g. a backup made by an older version of the CSE. They are not
+			changed or removed.
+
+			Args:
+				dir: The backup directory.
+		"""
+		try:
+			if not os.path.isdir(dir):
+				return
+			unknown = sorted([ entry.name 
+							   for entry in os.scandir(dir) 
+							   if not (entry.is_dir() and _backupNamePattern.match(entry.name.removesuffix('.tmp'))) ])
+		except Exception as e:
+			L.logErr(f'Cannot check the database backup directory {dir}: {e}', exc=e)
+			return
+		if unknown:
+			names = ', '.join(unknown[:5]) + (f', ... ({len(unknown)} in total)' if len(unknown) > 5 else '')
+			L.isWarn and L.logWarn(f'The database backup directory contains files or directories that are not managed by the CSE: {names}. They may be from an older version of the CSE. They are not changed or removed. Backup directory: {dir}')
 
 
 	#

@@ -298,3 +298,37 @@ def hashString(s:str, salt:str='') -> str:
 			The SHA256 hash of the string as hex.
 	"""
 	return hmac.new(salt.encode(), msg=s.encode(), digestmod=hashlib.sha256).digest().hex()
+
+
+# TODO Consider to move these functions to a separate file FileUtils.py
+
+def writeFileDurably(path:str, content:str, encoding:Optional[str] = None) -> None:
+	"""	Write a text file and force its content to disk before returning.
+
+		Args:
+			path: Path of the file. An existing file is overwritten.
+			content: The text to write.
+			encoding: The encoding of the file. *None* means the platform default.
+	"""
+	with open(path, 'w', encoding = encoding) as f:
+		f.write(content)
+		f.flush()
+		os.fsync(f.fileno())
+
+
+def fsyncDirectory(path:str) -> None:
+	"""	Force the entries of a directory to disk, so that a newly created, renamed, or replaced
+		file or sub-directory in it survives a power loss.
+		
+		This is not supported on Windows, where it is skipped.
+
+		Args:
+			path: Path of the directory.
+	"""
+	if os.name == 'nt':
+		return
+	fd = os.open(path, os.O_RDONLY)
+	try:
+		os.fsync(fd)
+	finally:
+		os.close(fd)

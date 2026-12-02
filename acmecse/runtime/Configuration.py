@@ -308,6 +308,12 @@ class Configuration(object):
 	database_backupPath:str = None
 	"""	The path for the database backup. """
 
+	database_backupCount:int = None
+	"""	The number of database backups (generations) to keep. 0 disables backups. """
+
+	database_backupInterval:int = None
+	"""	The interval for periodic database backups, in minutes. 0 means only at startup. """
+
 
 	database_tinydb_path:str = None
 	"""	The path to the TinyDB database. """
