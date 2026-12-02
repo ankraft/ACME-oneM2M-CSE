@@ -112,7 +112,7 @@ class TestSCH(unittest.TestCase):
 	#	The same format is used by other attributes of type schedule, e.g. actw in <ACP>.
 	#
 
-	def _createSCHWithSCE(self, sce: list[str]) -> RC:
+	def _createSCHWithSCE(self, sce: list[str]) -> int:
 		"""	CREATE a <SCH> under the CSEBase with the given schedule elements.
 			If the CREATE succeeds, the <SCH> is deleted again.
 

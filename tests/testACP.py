@@ -2043,7 +2043,7 @@ class TestACP(unittest.TestCase):
 	#	These test that actw is validated. The cron format itself is tested in testSCH.
 	#
 
-	def _createACPWithACTW(self, actw: list[str], inPVS: bool = False) -> RC:
+	def _createACPWithACTW(self, actw: list[str], inPVS: bool = False) -> int:
 		"""	Create an <ACP> under the CSEBase with an accessControlWindow, either in *pv* or in *pvs*.
 			If the CREATE succeeds unexpectedly, the <ACP> is deleted again.
 
