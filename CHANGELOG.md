@@ -57,6 +57,7 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [CSE] Fixed wrong file names for TinyDB database files. This was introduced in the last release. THIS IS A BREAKING CHANGE. Old database files must be renamed to the correct format which is `<db>-<SP-ID>-<CSE-ID>.json`. 
 - [CSE] The onboarding process now gives every CSE access for registering to a CSE. The value for the [cse.registration].allowedCSROriginators setting is now `/*`.
 - [CSE] Refactored the security access checking mechanism to use the new `checkAccess` method that simplifies checks by using exceptions instead of manual conditionals.
+- [CSE] Updated &lt;SUB> CREATE and UPDATE procedures to validate the *enableEventNotificationOriginator* attribute correctly.
 - [DATABASE] Database backups are now stored in sub-directories of the backup directory, named by the UTC time of the backup. This is an ESTIMED project contribution.
 
 ### Fixed

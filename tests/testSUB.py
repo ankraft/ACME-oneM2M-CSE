@@ -2051,8 +2051,8 @@ class TestSUB(unittest.TestCase):
 		self.assertEqual(rsc, RC.DELETED)
 
 
-	def test_testSUBwithEnableEventNotificationOriginatorAndCreator(self) -> None:
-		"""	Test a SUB with enableEventNotificationOriginator set to True and present creator"""
+	def test_createSUBwithEnableEventNotificationOriginatorAndCreatorFail(self) -> None:
+		"""	Test a SUB with eeno set to True and present creator -> Fail"""
 		dct = 	{ 'm2m:sub' : { 
 					'rn' : subRN,
 					'cr' : None,
@@ -2061,9 +2061,19 @@ class TestSUB(unittest.TestCase):
 					'su': NOTIFICATIONSERVER,
 				}}
 		r, rsc = CREATE(aeURL, TestSUB.originator, T.SUB, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+
+	def test_updateSUBwithEnableEventNotificationOriginatorAndSetCreatorFail(self) -> None:
+		"""	Test an UPDATE of a SUB with creator set to True and setting eeno-> Fail"""
+		dct:JSON = 	{ 'm2m:sub' : { 
+					'rn' : subRN,
+					'cr' : None,
+					'nu': [ NOTIFICATIONSERVER ],
+					'su': NOTIFICATIONSERVER,
+				}}
+		r, rsc = CREATE(aeURL, TestSUB.originator, T.SUB, dct)
 		self.assertEqual(rsc, RC.CREATED, r)
-		self.assertIsNotNone(findXPath(r, 'm2m:sub/eeno'))
-		self.assertTrue(findXPath(r, 'm2m:sub/eeno'))
 		self.assertIsNotNone(findXPath(r, 'm2m:sub/cr'))
 		self.assertEqual(findXPath(r, 'm2m:sub/cr'), TestSUB.originator)
 
@@ -2071,18 +2081,39 @@ class TestSUB(unittest.TestCase):
 		testSleep(notificationDelay)
 		clearLastNotification()	# clear the notification first
 
-		# Send an UPDATE
-		dct = 	{ 'm2m:ae': {
-					'lbl': [ 'test' ]
+		# Send an UPDATE with eeno set
+		dct = 	{ 'm2m:sub': {
+					'eeno': True
 				}}
-		r, rsc = UPDATE(aeURL, ORIGINATOR, dct)
-		self.assertEqual(rsc, RC.UPDATED, r)
+		r, rsc = UPDATE(f'{aeURL}/{subRN}', ORIGINATOR, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
 
-		n = getLastNotification(wait = notificationDelay)
-		self.assertIsNotNone(n)
-		self.assertIsNotNone(findXPath(n, 'm2m:sgn/cr'), n)
-		self.assertEqual(findXPath(n, 'm2m:sgn/cr'), TestSUB.originator, n)
-		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
+		# delete resource
+		r, rsc = DELETE(f'{aeURL}/{subRN}', TestSUB.originator)
+		self.assertEqual(rsc, RC.DELETED)
+
+
+	def test_updateSUBwithEnableEventNotificationOriginatorAndNoCreator(self) -> None:
+		"""	Test an UPDATE of a SUB with enableEventNotificationOriginator set to True and no creator"""
+		dct:JSON = 	{ 'm2m:sub' : { 
+					'rn' : subRN,
+					'nu': [ NOTIFICATIONSERVER ],
+					'su': NOTIFICATIONSERVER,
+				}}
+		r, rsc = CREATE(aeURL, TestSUB.originator, T.SUB, dct)
+		self.assertEqual(rsc, RC.CREATED, r)
+		self.assertIsNone(findXPath(r, 'm2m:sub/cr'))
+
+		# Wait for the notification and ignore it
+		testSleep(notificationDelay)
+		clearLastNotification()	# clear the notification first
+
+		# Send an UPDATE with eeno set
+		dct = 	{ 'm2m:sub': {
+					'eeno': True
+				}}
+		r, rsc = UPDATE(f'{aeURL}/{subRN}', ORIGINATOR, dct)
+		self.assertEqual(rsc, RC.UPDATED, r)
 
 		# delete resource
 		r, rsc = DELETE(f'{aeURL}/{subRN}', TestSUB.originator)
@@ -2342,8 +2373,9 @@ def run(testFailFast:bool) -> TestResult:
 		
 		# Test enableEventNotificationOriginator attribute
 		'test_testSUBwithEnableEventNotificationOriginator',
-		'test_testSUBwithEnableEventNotificationOriginatorAndCreator',
-
+		'test_createSUBwithEnableEventNotificationOriginatorAndCreatorFail',
+		'test_updateSUBwithEnableEventNotificationOriginatorAndSetCreatorFail',
+		'test_updateSUBwithEnableEventNotificationOriginatorAndNoCreator',
 
 		# Access Control tests
 		'test_createSubWithNoParentRetrieveAccessFail',

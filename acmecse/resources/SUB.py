@@ -86,6 +86,10 @@ class SUB(Resource):
 		# check whether an observed child resource type is actually allowed by the parent
 		if chty := self['enc/chty']:
 			self._checkAllowedCHTY(parentResource, chty)
+
+		# Check whether the subscription will be created with both "creator" and "enableEventNotificationOriginator" set in the request.
+		if self['cr'] is not None and self['eeno'] is not None:
+			raise BAD_REQUEST(L.logWarn(f'Creating subscription with both "creator" and "enableEventNotificationOriginator" set is not allowed.'))
 		
 		# "nsi" will be added later during the first stat recording
 
@@ -137,6 +141,10 @@ class SUB(Resource):
 		# Reject updates with blocking *
 		if (net := findXPath(pure, 'enc/net')) and self._hasBlockingNET(net):
 			raise BAD_REQUEST(L.logDebug('Updates with any blocking Notification Event Type if not allowed.'))
+
+		# Check whether the subscription is being updated with "enableEventNotificationOriginator" set to true and "creator" is already set, which is not allowed.
+		if self['cr'] is not None and findXPath(dct, 'm2m:sub/eeno') is True:
+			raise BAD_REQUEST(L.logWarn(f'Updating subscription with both "creator" and "enableEventNotificationOriginator" set is not allowed.'))
 
 		# Handle changes to acrs (send deletion notifications)
 		if (newAcrs := findXPath(dct, 'm2m:sub/acrs')) is not None and self.acrs is not None:
