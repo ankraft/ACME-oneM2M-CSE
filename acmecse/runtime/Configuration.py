@@ -14,7 +14,8 @@
 from __future__ import annotations
 from typing import Any, Dict, Tuple, Optional, cast, Set
 
-import configparser, argparse, os, os.path, pathlib
+import configparser, argparse, os, os.path, pathlib, hashlib, json, shutil
+from datetime import datetime, timezone
 from copy import deepcopy
 from inspect import getmembers
 from dotenv import load_dotenv
@@ -226,6 +227,9 @@ class Configuration(object):
 	cse_operation_requests_size:int = None
 	"""	The size of the operation requests. """
 
+
+	cse_operation_startup_configBackupCount:int = None
+	"""	Number of configuration file backups to keep when a configuration file is uploaded via the management endpoint. 0 disables backups. """
 
 	cse_operation_startup_delay:float = None
 	"""	Startup delay in seconds. This is the time the CSE waits before setting itself to the RUNNING state. """
@@ -713,6 +717,12 @@ class Configuration(object):
 	configfile:str = None
 	""" The configuration file. """
 
+	_usingFallbackConfig:bool = False
+	""" True if the configuration file failed to load at startup and was replaced by a backup. """
+
+	_fallbackInfo:Optional[str] = None
+	""" Human-readable description of the configuration fallback, if one happened. """
+
 
 	_configurationDocs: Dict[str, str] = {}
 	""" The configuration values documentation as a dictionary. """
@@ -804,6 +814,58 @@ class Configuration(object):
 		"""
 		Configuration._print(Panel(Text.from_markup(f'\n{msg}\n', justify='center'), border_style='red', title='Configuration Error'))
 
+
+
+	@staticmethod
+	def configBackupDirectory() -> pathlib.Path:
+		"""	Return the backup directory for the current configuration file. Each configuration file
+			in the runtime directory has its own backup directory, so that several CSE instances
+			can share a runtime directory. The directory is not created here.
+
+			Returns:
+				The path of the backup directory.
+		"""
+		return pathlib.Path(Configuration.baseDirectory) / C.configBackupDirectory / os.path.basename(Configuration.configfile)
+
+
+	@staticmethod
+	def _tryConfigFallback(args:Optional[argparse.Namespace] = None) -> bool:
+		"""	Try to recover from a configuration file that failed to load by falling back to a backup.
+
+			This only happens if the broken file is exactly the file last uploaded via the management
+			endpoint. A manually edited configuration file is never replaced.
+
+			Args:
+				args: The arguments passed to `init()`.
+
+			Returns:
+				True if a backup was loaded successfully, False otherwise.
+		"""
+		if not Configuration.configfile:	# e.g. Zookeeper-based configuration
+			return False
+		backupDir = Configuration.configBackupDirectory()
+		try:
+			lastUploadHash = json.loads((backupDir / C.configBackupStateFile).read_text(encoding='utf-8'))['lastUploadHash']
+			currentHash = hashlib.sha256(pathlib.Path(Configuration.configfile).read_bytes()).hexdigest()
+		except Exception:	# No backups, or no readable state
+			return False
+		if currentHash != lastUploadHash:	# Edited manually since the last upload
+			Configuration._warning(f'Current configuration file has been manually edited since the last upload. Skipping fallback.')	
+			return False
+
+		brokenFile = backupDir / f'broken-{datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")}.ini'
+		shutil.move(Configuration.configfile, brokenFile)
+
+		i = 1
+		while (backupFile := backupDir / C.configBackupFile.format(i)).exists():
+			shutil.copyfile(backupFile, Configuration.configfile)
+			if Configuration.init(args):
+				Configuration._usingFallbackConfig = True
+				Configuration._fallbackInfo = f'The uploaded configuration file failed to load and was replaced by the backup "{backupFile}". The broken file was saved as "{brokenFile}".'
+				Configuration._error(f'{Configuration._fallbackInfo}\nPlease check the configuration.')
+				return True
+			i += 1
+		return False
 
 
 	@staticmethod

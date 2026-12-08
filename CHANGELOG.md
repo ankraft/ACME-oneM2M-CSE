@@ -37,6 +37,7 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [MGMT] Added return of attribute, resource type, and flexcontainer policies to the management API.
 - [MGMT] Added support for setting HTTP and WS credentials (basic and auth token) via the management API.
 - [MGMT] Added specific support for username / token authentication for management and structure endpoints.
+- [MGMT] Added support for updating the configuration file via the management interface, with automatic backups and fallback to the last working configuration. This is an ESTIMED project contribution.
 - [CONSOLE] Added support for displaying plugin informations in the console output.
 - [CONSOLE] Added support to display access information for individual resources in the console output.
 - [TUI] Updated the TUI to display plugin informations in a status sub-tab.

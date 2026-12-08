@@ -9,8 +9,7 @@
 from __future__ import annotations
 
 from typing import Optional, Any, TYPE_CHECKING
-import sys, json
-from unittest import case
+import sys, json, io
 
 from acmecse.runtime.Logging import Logging as L
 from acmecse.etc.Types import LogLevel, AuthorizationResult, BindingType
@@ -133,7 +132,28 @@ class HttpManagement:
 				L.isInfo and L.log(f'Management request: {command}{"(" + param + ")" if param else ""}')
 				match command:
 					case 'config':
-						return self._getConfig()
+						if param is None:
+							return self._response('Use "config/help" for a list of configuration management commands.', status=422, mimetype='text/plain')
+						match param.lower():
+							case 'help':
+								return self._response('''ACME oneM2M CSE Management Configuration Commands
+backups         Get information about the configuration file backups
+config          Get current configuration
+file            Retrieve current configuration file
+path            Retrieve current configuration file path
+                Also reports if a backup is in use because an uploaded file failed to load
+help            Show this help message
+''')
+							case 'backups':
+								return self._response(self.managementSupport.getConfigBackups())
+							case 'config':
+								return self._getConfig()
+							case 'file':
+								return self._getConfigFile()
+							case 'path':
+								return self._getConfigFilePath()
+							case _:
+								return self._response(f'{{ "error" : "Unknown config command: {param}" }}')		
 					case 'creds':
 						return self._getCreds(param, subparam)
 					case 'log':
@@ -278,7 +298,7 @@ help            Show this help message
 		"""
 		return self._response('''ACME oneM2M CSE Management Commands
 
-config          Get the current configuration
+config          Configuration management (s. .../config/help)
 creds           Credential management (s. .../creds/help)
 log             Stream the live log output
 loglevel        Get or set the log level (s. .../loglevel/help)
@@ -306,6 +326,26 @@ Use the management endpoint with the appropriate HTTP method to access them.
 				A response object with the current configuration.
 		"""
 		return self._response(self.managementSupport.getConfig())
+
+
+	def _getConfigFile(self) -> Response: # type: ignore
+		""" Handle the config file command. This is used to provide the current configuration file of the CSE.
+
+			Return:
+				A response object with the current configuration file.
+		"""
+		return self._response(io.open(Configuration.configfile, 'r', encoding='utf-8').read())
+
+
+	def _getConfigFilePath(self) -> Response: # type: ignore
+		""" Handle the config path command. This is used to provide the current configuration file path of the CSE.
+
+			Return:
+				A response object with the current configuration file path, and a notice if a backup is in use.
+		"""
+		if Configuration._usingFallbackConfig:
+			return self._response(f'{Configuration.configfile}\n\nATTENTION: {Configuration._fallbackInfo}', mimetype='text/plain')
+		return self._response(Configuration.configfile, mimetype='text/plain')
 
 
 	def _getCreds(self, param: Optional[str] = None, subparam: Optional[str] = None) -> Response: # type: ignore
@@ -374,15 +414,37 @@ help            Show this help message
 			if self.httpServer.authenticate(Configuration.http_security_managementEndpointUser) == AuthorizationResult.UNAUTHORIZED:
 				return Response(status=401)
 
-			# Get the json with a meanuningful error message if the json is invalid
+			# Get the json with a meaniningful error message if the json is invalid
 			try:
-				if command and command.lower() not in ['help'] and param and param.lower() not in ['help']:
+				if command and command.lower() not in ['help', 'config'] and param and param.lower() not in ['help']:
 					jsn = json.loads(request.data)
 			except json.JSONDecodeError as e:
 				return self._response(f'{{ "error": "Invalid JSON", "detail": "{str(e)}" }}', status=400)
 
 			mtype = 'application/json'
 			match command:
+				case 'config':
+					if param is None:
+						return self._response('Use "config/help" for a list of configuration management POST commands.', status=422, mimetype='text/plain')
+
+					match param.lower():
+						case 'file':
+							try:
+								if not (content := request.get_data().decode('utf-8')).strip():
+									return self._response('{ "error": "Configuration file is empty" }', status=400)
+								return self._response(self.managementSupport.uploadConfigFile(content))
+							except Exception as e:
+								return self._response(f'{{ "error": "Failed to write configuration file", "detail": "{str(e)}" }}', status=500)
+						case 'help':
+							return self._response('''ACME oneM2M CSE Management Configuration POST Commands
+
+file            Upload a configuration file and replace the current configuration
+                Requires a CSE restart to take effect. The previous file is kept as a
+                backup, which is used if the uploaded file fails to load
+help            Show this help message
+''', mimetype='text/plain')
+						case _:
+							return self._response(f'Unknown configuration management command: {param}. Use "config/help" for a list of commands.', status=422, mimetype='text/plain')
 				case 'creds':
 					if param is None:
 						return self._response('Use "creds/help" for a list of credential management POST commands.', status=422, mimetype='text/plain')
@@ -411,7 +473,8 @@ help            Show this help message
 				case 'help':
 					return self._response('''ACME oneM2M CSE Management POST Commands
 					 
-creds           Add credentials for the given type
+config          Configuration management (s. .../config/help)
+creds           Add credentials for the given type (s. .../creds/help)
 help            Show this help message
 ''', mimetype='text/plain')
 				case _:

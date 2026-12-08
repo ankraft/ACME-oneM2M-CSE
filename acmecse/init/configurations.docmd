@@ -539,6 +539,20 @@ This section contains settings that control the CSE's startup behavior.
 
 
 
+# cse.operation.startup.configBackupCount
+
+This setting specifies the number of configuration file backups to keep when a configuration file is uploaded via the management endpoint.
+
+Backups are stored per configuration file in the *configbackup* directory of the CSE's runtime directory. If an uploaded configuration file fails to load at startup, the CSE falls back to the newest backup that loads successfully. A configuration file that was edited manually is never replaced by a backup.
+
+A value of `0` disables backups (and therefore the fallback).
+
+When this value is lowered, backups beyond the new number are removed with the next upload. With a value of `0`, the configuration file's backup directory is removed with the next upload.
+
+The default value is `5`.
+
+
+
 # cse.operation.startup.delay
 
 This setting specifies the delay in seconds before the CSE sets itself to the RUNNING state during startup.

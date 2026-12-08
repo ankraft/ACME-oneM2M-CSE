@@ -48,6 +48,15 @@ class Constants(object):
 	defaultUserConfigFile = 'acme.ini'
 	""" The name of the INI file that contains the user-defined configuration settings """
 
+	configBackupDirectory = 'configbackup'
+	""" The name of the directory in the runtime directory that contains the configuration file backups """
+
+	configBackupStateFile = 'state.json'
+	""" The name of the file in a configuration backup directory that records the last uploaded configuration """
+
+	configBackupFile = 'config-{}.ini'
+	""" The name pattern of a numbered configuration file backup. 1 is the newest backup. """
+
 
 	#
 	#	HTTP Header Fields

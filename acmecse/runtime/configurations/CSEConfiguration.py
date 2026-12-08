@@ -71,6 +71,7 @@ class CSEConfiguration(ModuleConfiguration):
 		#	CSE Operation : Startup
 		config.cse_operation_startup_delay = parser.getfloat('cse.operation.startup', 'delay', fallback=2.0)
 		config.cse_operation_startup_guardDelay = parser.getfloat('cse.operation.startup', 'guardDelay', fallback=60.0)
+		config.cse_operation_startup_configBackupCount = parser.getint('cse.operation.startup', 'configBackupCount', fallback=5)
 
 		# Derive enabled components from the configuration. This is used to determine which plugins to load.
 		# Create a dictionary with names starting and ending with _/ and \_ to avoid conflicts with actual 
@@ -206,6 +207,8 @@ class CSEConfiguration(ModuleConfiguration):
 			raise ConfigurationError(rf'Invalid \[cse.operation.startup]:delay: {config.cse_operation_startup_delay}.'+'\nMust be > 0')
 		if config.cse_operation_startup_guardDelay <= 0:
 			raise ConfigurationError(rf'Invalid \[cse.operation.startup]:guardDelay: {config.cse_operation_startup_guardDelay}.'+'\nMust be > 0')
+		if config.cse_operation_startup_configBackupCount < 0:
+			raise ConfigurationError(rf'Invalid \[cse.operation.startup]:configBackupCount: {config.cse_operation_startup_configBackupCount}.'+'\nMust be >= 0')
 		
 		# Check plugin values
 		if config.cse_operation_plugins_timeout < 0:

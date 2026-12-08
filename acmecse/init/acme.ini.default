@@ -223,6 +223,12 @@ _/triggerRequestManager_enable\_=${cse.service.triggerRequest:enable}
 ;
 
 [cse.operation.startup]
+; Number of configuration file backups to keep when a configuration file is uploaded
+; via the management endpoint. If an uploaded configuration file fails to load at
+; startup, the CSE falls back to the newest working backup.
+; A value of 0 disables backups (and therefore the fallback).
+; Default: 5
+configBackupCount=5
 ; Startup delay in seconds. This is the time the CSE waits before setting itself to the
 ; RUNNING state.
 ; Default: 2.0 seonds

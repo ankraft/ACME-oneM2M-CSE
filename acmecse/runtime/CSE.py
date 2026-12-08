@@ -127,7 +127,7 @@ def startup(args:argparse.Namespace, **kwargs:Dict[str, Any]) -> bool:
 		for key, value in kwargs.items():
 			args.__setattr__(key, value)
 
-	if not Configuration.init(args):
+	if not Configuration.init(args) and not Configuration._tryConfigFallback(args):
 		RC.cseStatus = CSEStatus.STOPPED
 		return False
 
@@ -158,6 +158,8 @@ def startup(args:argparse.Namespace, **kwargs:Dict[str, Any]) -> bool:
 
 	L.log('Starting CSE')
 	L.log(f'CSE-Type: {RC.cseType.name}')
+	if Configuration._usingFallbackConfig:	# The console panel is not shown in headless mode
+		L.logWarn(Configuration._fallbackInfo)
 	if args.printconfig:
 		for l in Configuration.print().split('\n'):
 			L.log(l)

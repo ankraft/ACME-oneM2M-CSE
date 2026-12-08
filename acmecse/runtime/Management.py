@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from typing import Generator, Optional, Tuple, TextIO, Callable, TYPE_CHECKING
-import json, time, socket, platform, os, sys, datetime, threading, csv, io, inspect
+import json, time, socket, platform, os, sys, datetime, threading, csv, io, inspect, hashlib, shutil, pathlib
 from urllib.parse import urlparse
 
 from ..etc.Constants import RuntimeConstants as RC, Constants as C
@@ -1128,6 +1128,101 @@ function createResource() {{
 				The configuration of the CSE in JSON format.
 		"""
 		return json.dumps(Configuration.all(), indent=4)
+
+
+	def uploadConfigFile(self, content: str) -> str:
+		"""	Replace the CSE's configuration file with the given content.
+
+			The current configuration file is kept as the newest of the rotated backups, and the hash of the new
+			content is recorded, so that `Configuration._tryConfigFallback()` can fall back to a backup if the
+			new file fails to load at the next startup.
+
+			Args:
+				content: The new configuration file content.
+
+			Returns:
+				A JSON string with a success message.
+
+			Raises:
+				Exception: If the backup or the configuration file could not be written.
+		"""
+		backupDir = Configuration.configBackupDirectory()
+		if (count := Configuration.cse_operation_startup_configBackupCount) == 0:
+			# Backups are disabled: remove this configuration file's backups, and the parent directory if empty
+			shutil.rmtree(backupDir, ignore_errors = True)
+			try:
+				backupDir.parent.rmdir()
+			except OSError:	# Not empty (other configuration files' backups) or doesn't exist
+				pass
+		else:
+			os.makedirs(backupDir, exist_ok = True)
+
+			# Remove the oldest backup, and all beyond the limit in case configBackupCount was lowered.
+			# Then rotate the backups. config-1.ini is the newest one
+			for backupFile in backupDir.glob(C.configBackupFile.format('*')):
+				if self._configBackupNumber(backupFile) >= count:
+					backupFile.unlink()
+			for i in range(count - 1, 0, -1):
+				if (backupFile := backupDir / C.configBackupFile.format(i)).exists():
+					backupFile.replace(backupDir / C.configBackupFile.format(i + 1))
+			if os.path.exists(Configuration.configfile):
+				shutil.copyfile(Configuration.configfile, backupDir / C.configBackupFile.format(1))
+
+			# Record the hash of the uploaded content. Only this exact file may be replaced by a backup at startup.
+			with open(backupDir / C.configBackupStateFile, 'w', encoding = 'utf-8') as f:
+				json.dump({	'lastUploadHash': hashlib.sha256(content.encode('utf-8')).hexdigest(),
+							'lastUploadTime': utcDatetime().isoformat() }, f, indent = 4)
+
+		# newline='' so that the bytes on disk match the recorded hash on every OS
+		with open(Configuration.configfile, 'w', encoding = 'utf-8', newline = '') as f:
+			f.write(content)
+		return '{ "message": "Configuration file uploaded successfully. Don\'t forget to restart the CSE for changes to take effect." }'
+
+
+	@staticmethod
+	def _configBackupNumber(path: pathlib.Path) -> int:
+		"""	Return the number of a numbered configuration file backup, e.g. 3 for *config-3.ini*.
+
+			Args:
+				path: The path of the backup file.
+
+			Returns:
+				The backup number, or 0 if the file name doesn't contain a number.
+		"""
+		n = path.stem.rsplit('-', 1)[-1]
+		return int(n) if n.isdigit() else 0
+
+
+	def getConfigBackups(self) -> str:
+		"""	Get information about the backups of the current configuration file.
+
+			Returns:
+				A JSON string with the backup directory, the last upload time, the fallback status, and the
+				backup and broken files.
+		"""
+		backupDir = Configuration.configBackupDirectory()
+
+		def _fileInfo(path: pathlib.Path) -> JSON:
+			st = path.stat()
+			return { 'name': path.name,
+					 'size': st.st_size,
+					 'modified': datetime.datetime.fromtimestamp(st.st_mtime, tz = datetime.timezone.utc).isoformat() }
+
+		try:
+			lastUploadTime = json.loads((backupDir / C.configBackupStateFile).read_text(encoding = 'utf-8')).get('lastUploadTime')
+		except Exception:	# No upload yet, or no readable state
+			lastUploadTime = None
+
+		# Sort numerically, so that config-10.ini comes after config-9.ini
+		backups = sorted(backupDir.glob(C.configBackupFile.format('*')), key = self._configBackupNumber)
+		return json.dumps({ 'directory': str(backupDir),
+							'backupCount': Configuration.cse_operation_startup_configBackupCount,
+							'lastUploadTime': lastUploadTime,
+							'fallbackActive': Configuration._usingFallbackConfig,
+							'fallbackInfo': Configuration._fallbackInfo,
+							'backups': [ _fileInfo(p) for p in backups ],
+							'broken': [ _fileInfo(p) for p in sorted(backupDir.glob('broken-*.ini')) ] },
+						  indent = 4)
 
 
 	def resetCSE(self) -> None:
