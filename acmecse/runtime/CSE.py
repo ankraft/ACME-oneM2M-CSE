@@ -179,7 +179,7 @@ def startup(args:argparse.Namespace, **kwargs:Dict[str, Any]) -> bool:
 	def _startupGuard() -> None:
 		if RC.cseStatus != CSEStatus.RUNNING:
 			L.logErr('CSE startup is taking longer than expected, forcing shutdown')
-			forceShutdown()
+			forceShutdown(hard = True)
 
 	if Configuration.cse_operation_startup_guardDelay > 0:
 		BackgroundWorkerPool.newActor(_startupGuard, delay=Configuration.cse_operation_startup_guardDelay, name='StartupGuard').start()
@@ -278,7 +278,7 @@ def startup(args:argparse.Namespace, **kwargs:Dict[str, Any]) -> bool:
 	except PluginTimeoutError as e:
 		L.logErr(f'Plugin timeout error during startup: {e}')
 		RC.cseStatus = CSEStatus.STOPPED
-		forceShutdown()	
+		forceShutdown(hard = True)
 	except ConfigurationError as e:
 		Configuration._error(str(e))
 		return False
@@ -440,15 +440,20 @@ def _shutdown() -> None:
 
 
 @provide('acmecse.runtime.CSE.forceShutdown')
-def forceShutdown() -> None:
-	"""	Force shutdown the CSE. 
-	
+def forceShutdown(hard:bool = False) -> None:
+	"""	Force shutdown the CSE.
+
 		This is different for different platforms. On Windows, we send a SIGINT to the process,
 		while on other platforms we raise a SIGINT signal. This is to ensure that the CSE can
 		shutdown gracefully, even if the main thread is blocked or busy.
 
 		This function might not return, e.g. when running under Windows, where the process is killed.
-	"""	
+
+		Args:
+			hard: If True, then on non-Windows platforms the process exits immediately with exit code 1,
+				without a graceful shutdown. This is for situations where a graceful shutdown might hang
+				as well, e.g. when the startup takes too long or a plugin timed out.
+	"""
 	_platform = platform.system()
 	L.isDebug and L.logDebug(f'Forcing CSE shutdown (Platform: {_platform})')
 
@@ -464,8 +469,13 @@ def forceShutdown() -> None:
 			_shutdown()
 			os.kill(os.getpid(), signal.SIGINT)
 		case _:
-			os._exit(1)		# In case the above does not work, we exit with a non-zero code to indicate failure. This is especially important when running in a containerized environment, where the process might be automatically restarted.
-			# signal.raise_signal(signal.SIGINT)	# raise SIGINT to shutdown the CSE
+			if hard:
+				os._exit(1)		# Exit with a non-zero code to indicate failure. This is especially important when running in a containerized environment, where the process might be automatically restarted.
+			# Shutdown the CSE gracefully. Prefer SIGTERM, which is handled by our own handler. SIGINT is ignored
+			# when the CSE was started in the background by a non-interactive shell (e.g. "acmecse &" in a script).
+			# SIGINT is only used if the SIGTERM handler could not be installed, e.g. when the CSE is not running
+			# in the main thread.
+			signal.raise_signal(signal.SIGTERM if signal.getsignal(signal.SIGTERM) is _handleSIGTERM else signal.SIGINT)
 
 
 @provide('acmecse.runtime.CSE.resetCSE')
