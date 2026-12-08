@@ -37,7 +37,7 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [MGMT] Added return of attribute, resource type, and flexcontainer policies to the management API.
 - [MGMT] Added support for setting HTTP and WS credentials (basic and auth token) via the management API.
 - [MGMT] Added specific support for username / token authentication for management and structure endpoints.
-- [MGMT] Added support for updating the configuration file via the management interface, with automatic backups and fallback to the last working configuration. This is an ESTIMED project contribution.
+- [MGMT] Added support for updating the configuration file via the management interface, with automatic backups and fallback to the last working configuration. Backups can be listed, retrieved, and restored via the management interface. This is an ESTIMED project contribution.
 - [CONSOLE] Added support for displaying plugin informations in the console output.
 - [CONSOLE] Added support to display access information for individual resources in the console output.
 - [TUI] Updated the TUI to display plugin informations in a status sub-tab.
@@ -60,6 +60,7 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [CSE] Refactored the security access checking mechanism to use the new `checkAccess` method that simplifies checks by using exceptions instead of manual conditionals.
 - [CSE] Updated &lt;SUB> CREATE and UPDATE procedures to validate the *enableEventNotificationOriginator* attribute correctly.
 - [DATABASE] Database backups are now stored in sub-directories of the backup directory, named by the UTC time of the backup. This is an ESTIMED project contribution.
+- [MGMT] Management commands that change the CSE's state must now be sent as POST requests: *reset*, *restart*, *shutdown*, *loglevel/&lt;level>*, *requests/enable*, *requests/disable*, *registrations/refresh*, and *creds/reload*. GET requests are now only used to retrieve information. THIS IS A BREAKING CHANGE.
 
 ### Fixed
 - [CSE] Fixed &lt;ACP> *accessControlOriginators* wildcard matching to follow TS-0003's rules: a "*" no longer matches across a "/", and matching is now aware of absolute, SP-relative, and CSE-relative addressing. Added validation to reject a "*" that is not the last character of a segment. Added test cases for this.
@@ -78,6 +79,7 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [CSE] Fixed that the CSE was not shut down properly, and the database not closed, when it was stopped during startup, during a reset, or after a startup error. A SIGTERM during a reset could leave a database from which the CSE could not start anymore.
 - [CSE] The *actw* attribute is now correctly validated.
 - [DATABASE] Fixed several issues in the buffered TinyDB storage: a change right after opening a database, or during a write, could be written late, and closing a database used a busy wait. This is an ESTIMED project contribution.
+- [MGMT] Fixed that JSON payloads for adding and updating credentials via the management API were rejected as invalid when sent without a JSON Content-Type header (e.g. with *curl -d*).
 - [WEB] Fixed wrong handling of the http root path in the web UI and especially in the REST UI. Thanks to Yann Garcia for reporting this issue.
 - [MISC] Improved handling of console command exceptions and better SIGTERM signal handling to ensure graceful shutdown of the CSE. This is an ESTIMED project contribution.
 

@@ -1225,6 +1225,42 @@ function createResource() {{
 						  indent = 4)
 
 
+	def getConfigBackupFile(self, number: str) -> Optional[str]:
+		"""	Get the content of a numbered configuration file backup.
+
+			Args:
+				number: The number of the backup, as in *config-<number>.ini*. 1 is the newest backup.
+
+			Returns:
+				The content of the backup file, or None if *number* is not a positive integer or the backup does not exist.
+		"""
+		if not number.isdigit() or int(number) < 1:	# Only plain numbers, so that no other file can be accessed
+			return None
+		try:
+			return (Configuration.configBackupDirectory() / C.configBackupFile.format(int(number))).read_text(encoding = 'utf-8')
+		except FileNotFoundError:
+			return None
+
+
+	def restoreConfigBackup(self, number: str) -> Optional[str]:
+		"""	Restore a numbered configuration file backup as the current configuration file.
+
+			This works like an upload of the backup's content: the current configuration file becomes
+			the newest backup, and the fallback still applies if the restored file fails to load.
+
+			Args:
+				number: The number of the backup, as in *config-<number>.ini*. 1 is the newest backup.
+
+			Returns:
+				A JSON string with a success message, or None if the backup does not exist.
+		"""
+		# Read the content before uploading, because the upload renumbers the backups
+		if (content := self.getConfigBackupFile(number)) is None:
+			return None
+		self.uploadConfigFile(content)
+		return f'{{ "message": "Configuration file backup {number} restored successfully. Don\'t forget to restart the CSE for changes to take effect." }}'
+
+
 	def resetCSE(self) -> None:
 		"""Reset the CSE to its initial state.
 		"""

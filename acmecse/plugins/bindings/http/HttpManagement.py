@@ -103,7 +103,7 @@ class HttpManagement:
 		"""
 		from flask import Response
 		return Response(response=response, status=status, mimetype=mimetype, headers=self.httpServer._responseHeaders)
-	
+
 
 	def handleManagement(self, command: Optional[str] = None, param: Optional[str] = None, subparam: Optional[str] = None) -> Response: # type: ignore
 		"""	Handle a management request. This is used to control the CSE.
@@ -142,10 +142,17 @@ config          Get current configuration
 file            Retrieve current configuration file
 path            Retrieve current configuration file path
                 Also reports if a backup is in use because an uploaded file failed to load
+retrieve/<n>    Retrieve the configuration file backup <n> (1 is the newest)
 help            Show this help message
 ''')
 							case 'backups':
 								return self._response(self.managementSupport.getConfigBackups())
+							case 'retrieve':
+								if subparam is None:
+									return self._response('Use "config/retrieve/<n>" to retrieve a configuration file backup.', status=422, mimetype='text/plain')
+								if (content := self.managementSupport.getConfigBackupFile(subparam)) is None:
+									return self._response(f'{{ "error": "Configuration file backup not found: {subparam}" }}', status=404)
+								return self._response(content, mimetype='text/plain')
 							case 'config':
 								return self._getConfig()
 							case 'file':
@@ -161,24 +168,17 @@ help            Show this help message
 					case 'loglevel':
 						if param is None: # No parameter given, return the current log level
 							return self._response(self.managementSupport.getLoglevel())
-						else: # A parameter is given, try to set the log level
-							match param.lower():
-								case 'info' | 'debug' | 'warning' | 'error' | 'off':
-									_n = self.managementSupport.setLogLevel(param)
-									return self._response(f'{{ "message": "Log level set to {_n}" }}')
-								case 'help':
-									return self._response('''ACME oneM2M CSE Management Log Commands
-							
+						match param.lower():
+							case 'help':
+								return self._response('''ACME oneM2M CSE Management Log Level Commands
+
 (no parameter)  Return the current log level
-debug           Set log level to DEBUG
-info            Set log level to INFO
-warning         Set log level to WARNING
-error           Set log level to ERROR
-off             Set log level to OFF
 help            Show this help message
-''')
-								case _:
-									return self._response(f'{{ "error" : "Unknown log level: {param}. Valid log levels: {list(LogLevel.__members__.keys())}" }}')
+
+Setting the log level is a POST command (s. POST .../loglevel/help)
+''', mimetype='text/plain')
+							case _:
+								return self._response(f'Unknown log level management command: {param}. Use "loglevel/help" for a list of commands.', status=422, mimetype='text/plain')
 
 					case 'policies':
 						if param is None:
@@ -204,15 +204,14 @@ help            Show this help message
 							return self._response(self.managementSupport.getRegistrations())
 						else:
 							match param.lower():
-								case 'refresh':
-									return self._response(self.managementSupport.refreshRegistrations())
 								case 'help':
 									return self._response('''ACME oneM2M CSE Management Registrations Commands
-							
+
 (no command)    Get current registrations
-refresh         Refresh registrations
 help            Show this help message
-''')
+
+Refreshing the registrations is a POST command (s. POST .../registrations/help)
+''', mimetype='text/plain')
 								case _:
 									L.isWarn and L.logWarn(f'Unknown management registrations command: {param}')
 									return self._response(f'Unknown management registrations command: {param}. Use "registrations/help" for a list of commands.', status=422, mimetype='text/plain')
@@ -222,37 +221,25 @@ help            Show this help message
 							return self._response(self.managementSupport.getRequests())
 						else:
 							match param.lower():
-								case 'enable' | 'on' | 'disable' | 'off' | 'status':
+								case 'status':
 									return self._response(self.managementSupport.setRequestRecording(param))
 								case 'puml':
 									_, puml = self.richViews.getRequestsRich()
 									return self._response(puml, mimetype='text/plain')
 								case 'help':
 									return self._response('''ACME oneM2M CSE Management Requests Commands
-							
+
 (no command)    Stream the current requests
-enable          Enable request recording
-disable         Disable request recording
 status          Get current request recording status
 puml            Get a UML sequence diagram of the recorded requests
 help            Show this help message
+
+Enabling and disabling request recording are POST commands (s. POST .../requests/help)
 ''', mimetype='text/plain')
 								case _:
 									L.isWarn and L.logWarn(f'Unknown management requests command: {param}')
 									return self._response(f'Unknown management requests command: {param}. Use "requests/help" for a list of commands.', status=422, mimetype='text/plain')
 							
-					case 'reset':
-						self.managementSupport.resetCSE()
-						return self._response('{ "message": "CSE resetting" }')
-
-					case 'restart':
-						self.managementSupport.restartCSE()	# This might not return (e.g. under Windows)
-						return self._response('{ "message": "CSE is shutting down to restart" }')
-
-					case 'shutdown':
-						self.managementSupport.shutdownCSE()	# This might not return (e.g. under Windows)
-						return self._response('{ "message": "CSE is shutting down" }')
-
 					case 'status':
 						if param is None:
 							return self._response(self.managementSupport.getCSEStatus())
@@ -281,8 +268,8 @@ help            Show this help message
 					case 'help':
 							return self._getHelp()
 					case _:
-						L.isWarn and L.logWarn(f'Unknown management command: {param}')
-						return self._response(f'Unknown management command: {param}. Use "help" for a list of commands.', status=422, mimetype='text/plain')
+						L.isWarn and L.logWarn(f'Unknown management command: {command}')
+						return self._response(f'Unknown management command: {command}. Use "help" for a list of commands.', status=422, mimetype='text/plain')
 
 			except Exception as e:
 				return self._response(f'{{ "error" : "Error occurred while processing command: {e}" }}', status=500)
@@ -301,20 +288,18 @@ help            Show this help message
 config          Configuration management (s. .../config/help)
 creds           Credential management (s. .../creds/help)
 log             Stream the live log output
-loglevel        Get or set the log level (s. .../loglevel/help)
+loglevel        Get the log level (s. .../loglevel/help)
 policies        Get the current policies (s. .../policies/help)
-registrations   Get or refresh the registrations (s. .../registrations/help)
-requests        Get or set the request recording (s. .../requests/help)
-reset           Reset the CSE
-restart         Shutdown the CSE with exit code 82 (indicating a restart)
-shutdown        Shutdown the CSE normally (with exit code 0)
+registrations   Get the registrations (s. .../registrations/help)
+requests        Get the recorded requests and the recording status (s. .../requests/help)
 status          Get the current CSE status (s. .../status/help)
 help            Show this help message
 				  
 For example, to get the current log level, use the following URL: 
 http(s)://<host>:<port>/__mgmt__/loglevel
 				  
-More management commands are available for POST, PUT and DELETE requests.
+Commands that change the CSE's state (e.g. setting the log level, restarting
+or shutting down the CSE) are POST, PUT and DELETE requests.
 Use the management endpoint with the appropriate HTTP method to access them.
 ''', mimetype='text/plain')
 
@@ -370,16 +355,13 @@ Use the management endpoint with the appropriate HTTP method to access them.
 				return self._response(self.managementSupport.getBasicCredentials(BindingType.WS))
 			case 'wstoken':
 				return self._response(self.managementSupport.getTokenCredentials(BindingType.WS))
-			case 'reload':
-				return self._response(self.managementSupport.reloadCredentials())
 			case 'help':
 				return self._response('''ACME oneM2M CSE Management Credential Commands
-		
+
 httpbasic       Get HTTP basic authentication credentials
 httptoken       Get HTTP token authentication credentials
 wsbasic         Get WebSocket basic authentication credentials
 wstoken         Get WebSocket token authentication credentials
-reload          Reload HTTP and WebSocket credentials
 help            Show this help message
 '''
 				, mimetype='text/plain')
@@ -414,14 +396,17 @@ help            Show this help message
 			if self.httpServer.authenticate(Configuration.http_security_managementEndpointUser) == AuthorizationResult.UNAUTHORIZED:
 				return Response(status=401)
 
-			# Get the json with a meaniningful error message if the json is invalid
+			command = command.lower() if command else None
+			L.isInfo and L.log(f'Management POST request: {command}{"(" + param + ")" if param else ""}')
+
+			# Get the json with a meaniningful error message if the json is invalid.
+			# Only adding credentials requires a JSON body.
 			try:
-				if command and command.lower() not in ['help', 'config'] and param and param.lower() not in ['help']:
-					jsn = json.loads(request.data)
+				if command == 'creds' and param and param.lower() not in ['help', 'reload']:
+					jsn = json.loads(request.get_data())	# Raw body, independent of the request's Content-Type
 			except json.JSONDecodeError as e:
 				return self._response(f'{{ "error": "Invalid JSON", "detail": "{str(e)}" }}', status=400)
 
-			mtype = 'application/json'
 			match command:
 				case 'config':
 					if param is None:
@@ -435,12 +420,24 @@ help            Show this help message
 								return self._response(self.managementSupport.uploadConfigFile(content))
 							except Exception as e:
 								return self._response(f'{{ "error": "Failed to write configuration file", "detail": "{str(e)}" }}', status=500)
+						case 'restore':
+							if subparam is None:
+								return self._response('Use "config/restore/<n>" to restore a configuration file backup.', status=422, mimetype='text/plain')
+							try:
+								if (result := self.managementSupport.restoreConfigBackup(subparam)) is None:
+									return self._response(f'{{ "error": "Configuration file backup not found: {subparam}" }}', status=404)
+								return self._response(result)
+							except Exception as e:
+								return self._response(f'{{ "error": "Failed to restore configuration file backup", "detail": "{str(e)}" }}', status=500)
 						case 'help':
 							return self._response('''ACME oneM2M CSE Management Configuration POST Commands
 
 file            Upload a configuration file and replace the current configuration
                 Requires a CSE restart to take effect. The previous file is kept as a
                 backup, which is used if the uploaded file fails to load
+restore/<n>     Restore the configuration file backup <n> (1 is the newest)
+                Works like an upload of the backup: requires a CSE restart, and the
+                current file becomes the newest backup
 help            Show this help message
 ''', mimetype='text/plain')
 						case _:
@@ -458,23 +455,95 @@ help            Show this help message
 							return self._response(self.managementSupport.addBasicCredentials(jsn, BindingType.WS))
 						case 'wstoken':
 							return self._response(self.managementSupport.addTokenCredentials(jsn, BindingType.WS))
+						case 'reload':
+							return self._response(self.managementSupport.reloadCredentials())
 						case 'help':
 							return self._response('''ACME oneM2M CSE Management Credential POST Commands
-					   
+
 httpbasic       Add HTTP basic authentication credentials (JSON: "username", "password")
 httptoken       Add HTTP token authentication credentials (JSON: "token")
 wsbasic         Add WebSocket basic authentication credentials (JSON: "username", "password")
 wstoken         Add WebSocket token authentication credentials (JSON: "token")
+reload          Reload HTTP and WebSocket credentials
 help            Show this help message
 ''', mimetype='text/plain')
 						case _:
 							return self._response(f'Unknown credential management command: {param}. Use "creds/help" for a list of commands.', status=422, mimetype='text/plain')
 
+				case 'loglevel':
+					if param is None:
+						return self._response('Use "loglevel/help" for a list of log level POST commands.', status=422, mimetype='text/plain')
+					match param.lower():
+						case 'info' | 'debug' | 'warning' | 'error' | 'off':
+							_n = self.managementSupport.setLogLevel(param)
+							return self._response(f'{{ "message": "Log level set to {_n}" }}')
+						case 'help':
+							return self._response('''ACME oneM2M CSE Management Log Level POST Commands
+
+debug           Set log level to DEBUG
+info            Set log level to INFO
+warning         Set log level to WARNING
+error           Set log level to ERROR
+off             Set log level to OFF
+help            Show this help message
+''', mimetype='text/plain')
+						case _:
+							return self._response(f'{{ "error": "Unknown log level: {param}. Valid log levels: {list(LogLevel.__members__.keys())}" }}', status=422)
+
+				case 'registrations':
+					if param is None:
+						return self._response('Use "registrations/help" for a list of registrations POST commands.', status=422, mimetype='text/plain')
+					match param.lower():
+						case 'refresh':
+							return self._response(self.managementSupport.refreshRegistrations())
+						case 'help':
+							return self._response('''ACME oneM2M CSE Management Registrations POST Commands
+
+refresh         Refresh registrations
+help            Show this help message
+''', mimetype='text/plain')
+						case _:
+							return self._response(f'Unknown registrations management command: {param}. Use "registrations/help" for a list of commands.', status=422, mimetype='text/plain')
+
+				case 'requests':
+					if param is None:
+						return self._response('Use "requests/help" for a list of requests POST commands.', status=422, mimetype='text/plain')
+					match param.lower():
+						case 'enable' | 'on' | 'disable' | 'off':
+							return self._response(self.managementSupport.setRequestRecording(param))
+						case 'help':
+							return self._response('''ACME oneM2M CSE Management Requests POST Commands
+
+enable          Enable request recording
+disable         Disable request recording
+help            Show this help message
+''', mimetype='text/plain')
+						case _:
+							return self._response(f'Unknown requests management command: {param}. Use "requests/help" for a list of commands.', status=422, mimetype='text/plain')
+
+				case 'reset':
+					self.managementSupport.resetCSE()
+					return self._response('{ "message": "CSE resetting" }')
+
+				case 'restart':
+					self.managementSupport.restartCSE()	# This might not return (e.g. under Windows)
+					return self._response('{ "message": "CSE is shutting down to restart" }')
+
+				case 'shutdown':
+					self.managementSupport.shutdownCSE()	# This might not return (e.g. under Windows)
+					return self._response('{ "message": "CSE is shutting down" }')
+
 				case 'help':
 					return self._response('''ACME oneM2M CSE Management POST Commands
-					 
+
 config          Configuration management (s. .../config/help)
-creds           Add credentials for the given type (s. .../creds/help)
+creds           Add or reload credentials (s. .../creds/help)
+loglevel        Set the log level (s. .../loglevel/help)
+registrations   Refresh the registrations (s. .../registrations/help)
+requests        Enable or disable the request recording (s. .../requests/help)
+reset           Reset the CSE
+restart         Shutdown the CSE with exit code 82 (indicating a restart)
+shutdown        Shutdown the CSE normally (with exit code 0)
 help            Show this help message
 ''', mimetype='text/plain')
 				case _:
@@ -510,7 +579,7 @@ help            Show this help message
 			# Get the json with a meanuningful error message if the json is invalid
 			try:
 				if command and command.lower() not in ['help'] and param and param.lower() not in ['help']:
-					jsn = json.loads(request.data)
+					jsn = json.loads(request.get_data())	# Raw body, independent of the request's Content-Type
 			except json.JSONDecodeError as e:
 				return self._response(f'{{ "error": "Invalid JSON", "detail": "{str(e)}" }}', status=400)
 			
