@@ -199,6 +199,8 @@ class DASManager(object):
 		# TODO continue with 6.3.5.46-1
 		response = self.notification.sendNotificationWithDict(removeNoneAttributes(notification), ae.ri, originator=RC.cseCsi)
 
+		# TODO validate as m2m:dynAuthDasResponse
+
 		# Some basic checks on the response. None of these abort the whole daci/dap
 		# consultation - they just mean this one DAS has nothing to contribute, so
 		# other <DAC>/dap entries in the same daci list can still be tried.
