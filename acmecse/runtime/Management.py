@@ -19,6 +19,7 @@ from ..etc.DateUtils import fromISO8601Date, utcTime, utcDatetime, getResourceDa
 from ..etc.IDUtils import isAbsolute, getSPFromID
 from ..etc.ResponseStatusCodes import ResponseException
 from ..helpers.TextTools import truncateMiddle
+from ..helpers.DiskTools import diskUsage
 from ..helpers.NetworkTools import getIPAddress
 from ..helpers.BackgroundWorker import BackgroundWorkerPool
 from ..resources.CSEBase import getCSE
@@ -622,11 +623,80 @@ class ManagementSupport(metaclass=Singleton):
 						'schema': Configuration.database_postgresql_schema,
 					}
 
+			# Add the free space of the volumes that hold the CSE's directories
+			status['runtime']['storage'] = self.getStorageUsage()
+
 			return status
 
 		except AttributeError as e:
 			L.logErr(f'Error getting CSE status: {e}')
 			return None
+
+
+	def getStorageUsage(self) -> list[JSON]:
+		"""	Get the disk usage of the volumes that hold the CSE's directories: the database, the database backups,
+			the log files, and the runtime directory (which holds the configuration file, the configuration backups,
+			and temporary files such as exports).
+
+			Only the directories that the current configuration uses are included: the database directory only
+			for TinyDB, the backup directory only for TinyDB and if backups are enabled, and the log directory
+			only if file logging is enabled. The runtime directory is always included.
+
+			Directories on the same volume are combined into one entry, so that each volume is listed and measured
+			only once. A directory that does not exist (yet) is measured at its nearest existing parent directory.
+
+			Return:
+				A list of volume entries, one per volume. Each entry contains *mountPoint*, the mount point of the
+				volume (e.g. */* or *C:\\*), *directories*, a dictionary that maps
+				the directory names (*database*, *backup*, *log*, *runtime*) to their absolute paths, and the sizes *total*,
+				*used* and *free* in bytes, and *percentFree*. If the usage of a volume cannot be determined then the
+				entry contains an *error* field with the reason instead of the mount point and the sizes. The list is empty if
+				no directory is used.
+		"""
+		directories:dict[str, str] = {}
+		if Configuration.database_type == 'tinydb':
+			directories['database'] = Configuration.database_tinydb_path
+			if Configuration.database_backupCount > 0:
+				directories['backup'] = Configuration.database_backupPath
+		if Configuration.logging_enableFileLogging:
+			directories['log'] = Configuration.logging_path
+		if Configuration.baseDirectory:
+			directories['runtime'] = str(Configuration.baseDirectory)
+
+		volumes:dict[int|str, JSON] = {}
+		for name, path in directories.items():
+			if not path:
+				continue
+			directory = pathlib.Path(path).absolute()
+
+			# Find the nearest existing directory. The root directory always exists.
+			existing = directory
+			while not existing.exists() and existing != existing.parent:
+				existing = existing.parent
+
+			try:
+				key:int|str = existing.stat().st_dev	# The device ID identifies the volume
+				if key not in volumes:
+					usage = diskUsage(existing)
+					volumes[key] = {
+						'mountPoint': usage.mountPoint,
+						'directories': {},
+						'total': usage.total,
+						'used': usage.used,
+						'free': usage.free,
+						'percentFree': round(usage.free / usage.total * 100, 1) if usage.total else 0.0,
+					}
+			except OSError as e:
+				# Only debug, because this may be called periodically. The error is returned in the entry.
+				L.isDebug and L.logDebug(f'Cannot determine the disk usage of: {directory}: {e}')
+				key = str(directory)
+				volumes[key] = {
+					'directories': {},
+					'error': str(e),
+				}
+			volumes[key]['directories'][name] = str(directory)
+
+		return list(volumes.values())
 
 
 	#########################################################################

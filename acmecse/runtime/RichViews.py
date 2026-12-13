@@ -30,7 +30,7 @@ from ..etc.Types import JSON, ResourceTypes, CSEType, Operation, TreeMode, Permi
 from ..etc.ResponseStatusCodes import ResponseException
 from ..etc.DateUtils import toISO8601Date
 from ..etc.IDUtils import isAbsolute, getSPFromID
-from ..helpers.TextTools import simpleMatch
+from ..helpers.TextTools import simpleMatch, toHumanSize
 from ..helpers.OrderedSet import OrderedSet
 from ..resources.CSEBase import getCSE
 from ..runtime.Configuration import Configuration
@@ -478,6 +478,26 @@ Type     : {_dbType}
 
 
 			#
+			#	Storage (free space of the volumes of the CSE's directories)
+			#
+
+			_storage:dict[str, str] = {}
+			for _volume in status['runtime'].get('storage', []):
+				_free = 'N/A' if 'error' in _volume else f'{_volume["percentFree"]:.0f}% ({toHumanSize(_volume["free"])})'
+				for _name in _volume['directories']:
+					_storage[_name] = _free
+			_storageLines = [ f'{_label:<9}: {_storage[_name]}'
+							  for _name, _label in (('database', 'Database'), ('backup', 'Backups'), ('log', 'Logs'), ('runtime', 'Runtime'))
+							  if _name in _storage ]
+			if _storageLines:
+				# Don't wrap the lines in narrow terminals, otherwise the panel heights don't match anymore
+				miscStorage = Text('\n' + '\n'.join(_storageLines), style=textStyle, no_wrap=True, overflow='ellipsis')
+			else:
+				miscStorage = _markupText('\n[dim]No directories in use[/dim]', style=textStyle)
+			storageHeight = max(len(_storageLines), 1) + 3	# lines + empty first line + border
+
+
+			#
 			#	Construct the panels for the right column
 			#
 			panelMiscLogs = Panel(miscLogs, 
@@ -488,6 +508,14 @@ Type     : {_dbType}
 									expand=True,
 									style=style)
 			logsHeight = 4
+
+			panelMiscStorage = Panel(miscStorage,
+									box=box.ROUNDED,
+									title=_markupText('[b]Free Storage[/b]'),
+									title_align='left',
+									padding=(0, 1, 0, 1),
+									expand=True,
+									style=style)
 
 			tableWorkers = Table(expand=True, row_styles=[ '', L.tableRowStyle], box=None, padding=(0, 0, 0, 1))
 			tableWorkers.add_column(_markupText('[u]Name[/u]\n', style=textStyle), no_wrap=True)
@@ -534,7 +562,7 @@ Native   : {status['runtime']["threads"]["native"]}'''
 								box=box.ROUNDED, 
 								title=_markupText('[b]Database[/b]'), 
 								title_align='left', 
-								padding=(0, 1, miscHeight - (logsHeight + dbHeight + 1), 1),	# adapt height accoring to misc panel height
+								padding=(0, 1, max(0, miscHeight - (logsHeight + storageHeight + dbHeight + 1)), 1),	# adapt height accoring to misc panel height
 								expand=True,
 								style=style)
 
@@ -564,6 +592,7 @@ Native   : {status['runtime']["threads"]["native"]}'''
 			panelMiscRight = Table.grid(expand=True,)
 			panelMiscRight.add_column()
 			panelMiscRight.add_row(panelMiscLogs)
+			panelMiscRight.add_row(panelMiscStorage)
 			panelMiscRight.add_row(panelMiscDB)
 
 			infoGrid = Table.grid(expand=True, padding=(0, 1, 0, 0))
