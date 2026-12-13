@@ -486,6 +486,22 @@ def truncateMiddle(s: str, n: int = 4) -> str:
 	return f'{s[:n]}...{s[-n:]}'
 
 
+def toHumanSize(size: int|float) -> str:
+	"""	Format a size in bytes as a short human readable string with a binary unit, e.g. *12.3 GB*.
+
+		Args:
+			size: The size in bytes.
+
+		Return:
+			The formatted size. Sizes below 1 KB are shown without a decimal place.
+	"""
+	for unit in ('B', 'KB', 'MB', 'GB', 'TB', 'PB'):
+		if abs(size) < 1024.0 or unit == 'PB':
+			break
+		size /= 1024.0
+	return f'{size:.0f} {unit}' if unit == 'B' else f'{size:.1f} {unit}'
+
+
 def simpleMatch(st: str, pattern: str|list[str], star: Optional[str] = '*', ignoreCase: bool = False) -> bool:
 	r"""	Simple string match function. 
 
