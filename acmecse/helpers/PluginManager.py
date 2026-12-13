@@ -474,7 +474,7 @@ class PluginManager(metaclass=Singleton.Singleton):
 					newPlugins[pluginName] = PluginInfo(name=pluginName, 
 										 				module=module, 
 														state=PluginState.LOADED,
-														doc=module.__doc__.strip() if module.__doc__ else '',
+														doc=' '.join(module.__doc__.split()) if module.__doc__ else '',
 														fileName=fileName)
 
 				except Exception as e:
