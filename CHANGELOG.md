@@ -28,6 +28,7 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [CSE] Added update of some attributes of the &lt;CSEBase> resource after startup or reset to reflect any configuration changes. Thanks to SeungMyeong Jeong for the idea.
 - [CSE] Added and much improved support for release version indicator (rvi) based attribute validation, including recursive removal of invalid attributes from sent requests and responses. This is an ESTIMED project contribution.
 - [CSE] Added validation for point-of-access (poa) attributes to ensure it contains a valid POA URL.
+- [CSE] Added the *backupFailed* event, which is raised when a backup of the database or of the configuration file fails, so that plugins can react, e.g. by sending a notification.
 - [DATABASE] Much improved handling of database backups and backup generations, including support for periodic backups and removal of old backups. This is an ESTIMED project contribution.
 - [DATABASE] Added the configuration settings [database] *backupCount* and *backupInterval*. This is an ESTIMED project contribution.
 - [DATABASE] Improved support for atomic *TinyDB* database file writes. This is an ESTIMED project contribution.
@@ -38,6 +39,7 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [MGMT] Added support for setting HTTP and WS credentials (basic and auth token) via the management API.
 - [MGMT] Added specific support for username / token authentication for management and structure endpoints.
 - [MGMT] Added support for updating the configuration file via the management interface, with automatic backups and fallback to the last working configuration. Backups can be listed, retrieved, and restored via the management interface. This is an ESTIMED project contribution.
+- [MGMT] Added support for retrieving storage usage information via the management API.
 - [CONSOLE] Added support for displaying plugin informations in the console output.
 - [CONSOLE] Added support to display access information for individual resources in the console output.
 - [TUI] Updated the TUI to display plugin informations in a status sub-tab.
@@ -80,6 +82,7 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [CSE] The *actw* attribute is now correctly validated.
 - [DATABASE] Fixed several issues in the buffered TinyDB storage: a change right after opening a database, or during a write, could be written late, and closing a database used a busy wait. This is an ESTIMED project contribution.
 - [MGMT] Fixed that JSON payloads for adding and updating credentials via the management API were rejected as invalid when sent without a JSON Content-Type header (e.g. with *curl -d*).
+- [MGMT] Fixed that the management API's *status* command returned an error while the CSE was still starting. The *startTime* and *uptime* values are now empty until the CSE is running.
 - [WEB] Fixed wrong handling of the http root path in the web UI and especially in the REST UI. Thanks to Yann Garcia for reporting this issue.
 - [MISC] Improved handling of console command exceptions and better SIGTERM signal handling to ensure graceful shutdown of the CSE. This is an ESTIMED project contribution.
 
