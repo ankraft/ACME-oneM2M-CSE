@@ -121,7 +121,7 @@ class Storage(metaclass=Singleton):
 
 		# Reset dbs?
 		if dbReset:
-			self.backupDB()	# In this case do a backup *before* removing everything.
+			self.backupDB('purge')	# In this case do a backup *before* removing everything.
 			self.purge()
 
 		else:
@@ -131,7 +131,7 @@ class Storage(metaclass=Singleton):
 				raise RuntimeError('DB error. Please check or remove database files.')
 		
 			# Make backup *after* validation, only when *not* reset
-			if not self.backupDB():
+			if not self.backupDB('startup'):
 				self.db.closeDB()
 				raise RuntimeError('DB Error')
 		
@@ -203,15 +203,19 @@ class Storage(metaclass=Singleton):
 	##	Backup Handling
 	##
 
-	def backupDB(self) -> bool:
+	def backupDB(self, occasion:str) -> bool:
 		"""	Create a backup of the database in the backup directory.
 
 			How the backup is stored, and whether backups are supported at all, is up to the database binding.
+			If the backup fails, the *backupFailed* event is raised.
+
+			Args:
+				occasion: Why the backup is made: *startup* or *purge*.
 
 			Return:
 				Boolean indicating the success of the backup operation.
 		"""
-		return self.db.backupDB(Configuration.database_backupPath)
+		return self.db.backupDB(Configuration.database_backupPath, occasion)
 
 
 	#########################################################################

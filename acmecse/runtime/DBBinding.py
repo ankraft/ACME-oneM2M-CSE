@@ -39,14 +39,17 @@ class DBBinding(ABC):
 	
 
 	@abstractmethod
-	def backupDB(self, dir:str) -> bool:
+	def backupDB(self, dir:str, occasion:str) -> bool:
 		"""	Backup the database to a directory.
 
 			How the backup is stored in that directory is up to the binding. A binding that
-			doesn't support backups just returns True.
+			doesn't support backups just returns True. If the backup fails, the binding
+			should raise the *backupFailed* event.
 
 			Args:
 				dir: The directory to backup to.
+				occasion: Why the backup is made: *startup*, *periodic*, or *purge*. This is passed
+					to the *backupFailed* event.
 
 			Return:
 				Boolean value to indicate success or failure.

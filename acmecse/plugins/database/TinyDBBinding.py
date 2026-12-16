@@ -19,6 +19,7 @@ from threading import Lock
 from acmecse.etc.Types import JSON, ResourceTypes, OriginatorType
 from acmecse.etc.Constants import RuntimeConstants as RC
 from acmecse.etc.Utils import writeFileDurably, fsyncDirectory
+from acmecse.etc.DateUtils import utcTime
 from acmecse.helpers.TinyDBBufferedStorage import TinyDBBufferedStorage
 from acmecse.helpers.TinyDBBetterTable import TinyDBBetterTable
 from acmecse.helpers.BackgroundWorker import BackgroundWorkerPool
@@ -26,7 +27,7 @@ from acmecse.helpers.BackgroundWorker import BackgroundWorkerPool
 from acmecse.runtime.DBBinding import DBBinding
 from acmecse.runtime.Logging import Logging as L
 from acmecse.runtime.Configuration import Configuration
-from acmecse.runtime.PluginSupport import plugin, init, start, configure, validate
+from acmecse.runtime.PluginSupport import plugin, init, start, configure, validate, eventManager, EventData
 
 from tinydb import TinyDB, Query
 from tinydb.table import Document
@@ -463,15 +464,18 @@ class TinyDBBinding(DBBinding):
 	#	Backups
 	#
 
-	def backupDB(self, dir:str) -> bool:
+	def backupDB(self, dir:str, occasion:str) -> bool:
 		"""	Create a backup of the database in a new sub-directory of the backup directory.
 
 			The backup is first written to a temporary directory, which is renamed when the
 			backup is complete. Afterwards, the oldest backups are removed so that only
 			*[database]:backupCount* backups are kept.
 
+			If the backup fails, the *backupFailed* event is raised.
+
 			Args:
 				dir: The backup directory. It is created if it does not exist.
+				occasion: Why the backup is made: *startup*, *periodic*, or *purge*.
 
 			Return:
 				Boolean indicating the success of the backup operation. If backups are disabled
@@ -510,6 +514,13 @@ class TinyDBBinding(DBBinding):
 				L.logErr(f'Cannot create database backup in {dir}: {e}', exc=e)
 				if tmpDir:
 					shutil.rmtree(tmpDir, ignore_errors=True)
+				eventManager.backupFailed(EventData(payload={	# type: ignore [attr-defined]
+					'type': 'database',
+					'occasion': occasion,
+					'directory': os.path.abspath(dir),
+					'error': str(e),
+					'timestamp': utcTime(),
+				}))
 				return False
 
 			self._removeOldBackups(dir, Configuration.database_backupCount)
@@ -532,7 +543,7 @@ class TinyDBBinding(DBBinding):
 			Return:
 				Always True, so that the worker continues even if a backup failed.
 		"""
-		self.backupDB(Configuration.database_backupPath)
+		self.backupDB(Configuration.database_backupPath, 'periodic')
 		return True
 
 
