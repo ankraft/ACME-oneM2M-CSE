@@ -69,4 +69,8 @@ Each rule looks like this:
 
 See the `rules/_common.yaml` and `rules/id-in.yaml` files for further, complete examples.
 
+## Notes
+
+The DAS server was developed with the assistance of Claude (Anthropic).
+
 [← README](../../README.md) 
