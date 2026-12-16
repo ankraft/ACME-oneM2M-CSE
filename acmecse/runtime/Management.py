@@ -570,9 +570,9 @@ class ManagementSupport(metaclass=Singleton):
 
 			status['runtime'] = {
 				'version': C.version,
-				'startTime': str(datetime.datetime.fromtimestamp(int(RC.startupTime), tz=None)),
+				'startTime': str(datetime.datetime.fromtimestamp(int(RC.startupTime), tz=None)) if RC.startupTime else None,	# Not set before the CSE is running
 				'currentTime': str(utcDatetime()).split('.')[0],
-				'uptime': str(datetime.timedelta(seconds=int(utcTime() - int(RC.startupTime)))),
+				'uptime': str(datetime.timedelta(seconds=int(utcTime() - int(RC.startupTime)))) if RC.startupTime else None,
 				'localTime': str(datetime.datetime.now()).split('.')[0],
 				'platform': platform.platform(terse=True) + ' (' + platform.machine() + ')',
 				'pythonVersion': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}',

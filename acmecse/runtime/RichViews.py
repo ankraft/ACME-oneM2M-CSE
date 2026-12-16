@@ -368,8 +368,8 @@ CWD               : {status['runtime']['cwd']}
 Runtime Directory : {status['runtime']['baseDirectory']}
 Config Source     : {status['runtime']['configFile']}
 
-StartTime         : {status['runtime']['startTime']} (UTC)
-Uptime            : {status['runtime']['uptime']}
+StartTime         : {status['runtime']['startTime'] or '-'} (UTC)
+Uptime            : {status['runtime']['uptime'] or '-'}
 
 Load              : {_load}
 
