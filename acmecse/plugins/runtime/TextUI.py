@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 from typing import Optional, Any, Literal
-import asyncio
 
 from acmecse.runtime.Logging import Logging as L
 from acmecse.runtime.Configuration import Configuration, ConfigurationError
@@ -137,8 +136,7 @@ class TextUI(object):
 		while True and RC.cseStatus == CSEStatus.RUNNING:
 			self.tuiApp = ACMETuiApp()
 			try:
-				asyncio.run(self.tuiApp.run())
-			except ValueError:	# This may have something to do with running in a non-async context. Ignore for now.
+				self.tuiApp.run()	# Blocks until the TUI exits. Textual runs its own event loop.
 				L.console('Press # to return to UI')
 			except Exception as e:
 				L.logErr(str(e), exc = e)
