@@ -835,7 +835,7 @@ class Resource(object):
 	def attributeNames(self, includingInternal:bool = False) -> list[str]:
 		""" Get the names of all attributes of the resource, without copying their values.
 
-			This is a cheap alternative to `getAttributes().keys()` for callers that only
+			This is a cheap alternative to ``getAttributes().keys()`` for callers that only
 			need the attribute names (eg. to iterate and conditionally delete some of them) -
 			it avoids the deep copy of every attribute's value that `getAttributes()` makes.
 

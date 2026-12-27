@@ -77,7 +77,7 @@ class ACMEContainerAccess(Container):
 
 			Args:
 				resource:	The resource.
-				render:	Render the view now. If *False*, it is rendered with the next `render()` call,
+				render:	Render the view now. If *False*, it is rendered with the next ``render()`` call,
 					e.g. when the tab becomes visible.
 		"""
 		self.resource = resource

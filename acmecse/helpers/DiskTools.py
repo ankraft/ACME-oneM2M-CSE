@@ -6,15 +6,15 @@
 #
 """	Functions to determine the disk usage and the mount point of a volume.
 
-	On macOS, `shutil.disk_usage()` reports wrong values for volumes larger than 16 TiB. It uses `statvfs()`,
+	On macOS, ``shutil.disk_usage()`` reports wrong values for volumes larger than 16 TiB. It uses ``statvfs()``,
 	whose block counts are only 32 bits wide on macOS, so the total size (and the free space, if it is larger
 	than 16 TiB) wraps around. For example, a 23 TB network volume was reported with a total size of 5.4 TB,
-	but with 9.5 TB free. Therefore, on macOS this module calls `statfs()` via *ctypes*, which uses 64-bit
+	but with 9.5 TB free. Therefore, on macOS this module calls ``statfs()`` via *ctypes*, which uses 64-bit
 	block counts (this is also what *df* does). On all other platforms, and if the call fails, it falls back
-	to `shutil.disk_usage()`.
+	to ``shutil.disk_usage()``.
 
 	Note:
-		Check from time to time whether a newer Python version fixes `shutil.disk_usage()` / `os.statvfs()`
+		Check from time to time whether a newer Python version fixes ``shutil.disk_usage()`` / ``os.statvfs()``
 		on macOS. Then the macOS-specific code can be removed. Last checked: Python 3.12 (2026-12-10).
 """
 

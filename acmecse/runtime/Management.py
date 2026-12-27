@@ -647,7 +647,7 @@ class ManagementSupport(metaclass=Singleton):
 
 			Return:
 				A list of volume entries, one per volume. Each entry contains *mountPoint*, the mount point of the
-				volume (e.g. */* or *C:\\*), *directories*, a dictionary that maps
+				volume (e.g. */* on Linux and macOS, or the drive root on Windows), *directories*, a dictionary that maps
 				the directory names (*database*, *backup*, *log*, *runtime*) to their absolute paths, and the sizes *total*,
 				*used* and *free* in bytes, and *percentFree*. If the usage of a volume cannot be determined then the
 				entry contains an *error* field with the reason instead of the mount point and the sizes. The list is empty if
