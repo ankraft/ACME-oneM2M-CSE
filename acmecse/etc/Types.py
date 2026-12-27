@@ -988,26 +988,92 @@ class AccessReason(Enum):
 	"""
 
 	ACP_CHECKS_DISABLED = 'ACP checks are disabled'
+	"""	Access is granted because ACP checks are disabled in the configuration
+		(*[cse.security].enableACPChecks*). """
+
 	CSE_ADMIN = 'CSE admin originator'
+	"""	Access is granted because the originator is the CSE admin and *[cse.security].fullAccessAdmin*
+		is enabled, or because there is no originator (an internal request). """
+
 	CSE_ID = 'CSE-ID of this CSE'
+	"""	Access is granted because the originator is one of the CSE-IDs of this CSE. """
+
 	CSE_NOTIFY = 'CSE sends a notification'
+	"""	Access is granted because this CSE requests the NOTIFY permission. """
+
 	INVALID_PERMISSION = 'Invalid requested permission'
+	"""	Access is denied because the requested permission is missing or not a valid permission value. """
+
 	REGISTRATION = 'Allowed registration originator'
+	"""	A CREATE of an <AE>, <CSR> or <CSEBaseAnnc> resource is decided by the allowed registration
+		originators in the configuration (*[cse.registration].allowedAEOriginators* and
+		*allowedCSROriginators*). Access can be granted or denied. """
+
 	ANNOUNCEMENT = 'Announcement originator'
+	"""	A request for an announced resource type is decided by whether the originator is an allowed
+		CSR originator (*[cse.registration].allowedCSROriginators*) or the CSE of the parent resource.
+		Access can be granted or denied.
+
+		Access to an existing announced resource is also granted with this reason if the originator
+		is an allowed CSR originator and the resource's *link* points to the originator. """
+
 	ANNOUNCEMENT_TARGET = 'Announcement target'
+	"""	Access is granted for an UPDATE because the resource is announced to the originator
+		(the originator is in the resource's *at* attribute). """
+
 	CSEBASE_RETRIEVE = 'RETRIEVE of the CSEBase'
+	"""	A RETRIEVE of the <CSEBase> resource is granted to a registrar or remote CSE that is an allowed
+		originator, or to a registered AE. """
+
 	PCH_PARENT_ORIGINATOR = 'Originator of the parent of the PCH'
+	"""	Access to a <PCH> resource is decided by whether the originator is the originator of the
+		<PCH>'s parent resource. Access can be granted or denied. """
+
 	MEMBERS_ACCESS_CONTROL_POLICY = 'Group membersAccessControlPolicyIDs'
+	"""	Access to the members of a <GRP> resource (via its *fopt* virtual resource) is decided by the
+		ACPs in the group's *membersAccessControlPolicyIDs* attribute. Access can be granted or denied. """
+
 	ACP_SELF_PRIVILEGES = 'ACP self-privileges'
+	"""	Access to an <ACP> or <ACPAnnc> resource is decided by the ACP's own *selfPrivileges*.
+		Access can be granted or denied. """
+
 	SUBSCRIPTION_PARENT_RETRIEVE = 'RETRIEVE permission on the subscribed-to resource'
+	"""	Access is denied for a <SUB> CREATE because the originator lacks the RETRIEVE permission on
+		the subscribed-to (parent) resource. """
+
 	CUSTODIAN = 'Custodian of the resource'
+	"""	Access is granted because the resource has no *acpi* or *daci* attributes set,
+		and the originator is the resource's custodian. """
+
 	CREATOR = 'Creator of the resource'
+	"""	Access is granted because the resource has no *acpi*, *daci* or *custodian* attributes set,
+		and the originator is the resource's creator. """
+
 	NO_ACCESS_CONTROL = 'No acpi, daci, custodian, or creator access'
+	"""	Access is denied because the resource has no *acpi* or *daci* attributes set, and neither
+		the custodian, the creator, nor an inherited decision from the parent resource grants access.
+		This is also the reason if the parent resource to inherit from cannot be retrieved. """
+
 	ACCESS_CONTROL_RULE = 'Access control rule'
+	"""	Access is granted by an access control rule of an ACP in the resource's *acpi* attribute. """
+
 	DYNAMIC_AUTHORIZATION = 'Dynamic authorization'
+	"""	Access is granted by an access control rule that a Dynamic Authorization Server provided
+		via the resource's *daci* attribute. """
+
 	ACCESS_CONTROL_ATTRIBUTES = 'Access control attributes'
+	"""	No rule grants access to the whole resource, but some rules grant access to certain attributes
+		(*accessControlAttributes*). Access depends on whether all affected attributes are allowed.
+		Access can be granted or denied. """
+
 	ACCESS_CONTROL_ATTRIBUTES_UNCHECKED = 'Access control attributes, not checked without a request'
+	"""	As `ACCESS_CONTROL_ATTRIBUTES`, but for an UPDATE or CREATE without a request, for example when
+		explaining access. The affected attributes come with a request, so they cannot be checked.
+		Access is reported as denied, and `AccessDecision.attributes` lists the allowed attributes. """
+
 	NO_MATCHING_RULE = 'No matching access control rule'
+	"""	Access is denied because no check above applies, and no access control rule of the
+		resource's ACPs or dynamic authorizations grants access. """
 
 
 @dataclass(slots=True)	# Not frozen: creating frozen instances is about twice as slow, and this is on the hot path

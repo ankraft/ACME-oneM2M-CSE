@@ -6,21 +6,26 @@
 #
 """	Functions to determine the disk usage and the mount point of a volume.
 
-	On macOS, ``shutil.disk_usage()`` reports wrong values for volumes larger than 16 TiB. It uses ``statvfs()``,
-	whose block counts are only 32 bits wide on macOS, so the total size (and the free space, if it is larger
-	than 16 TiB) wraps around. For example, a 23 TB network volume was reported with a total size of 5.4 TB,
-	but with 9.5 TB free. Therefore, on macOS this module calls ``statfs()`` via *ctypes*, which uses 64-bit
-	block counts (this is also what *df* does). On all other platforms, and if the call fails, it falls back
-	to ``shutil.disk_usage()``.
+	On macOS with Python 3.12, ``shutil.disk_usage()`` reports wrong values for volumes larger than 16 TiB. It uses
+	``statvfs()``, whose block counts are only 32 bits wide on macOS, so the total size (and the free space, if it is
+	larger than 16 TiB) wraps around. For example, a 23 TB network volume was reported with a total size of 5.4 TB,
+	but with 9.5 TB free. Therefore, on macOS with Python 3.12 this module calls ``statfs()`` via *ctypes*, which uses
+	64-bit block counts (this is also what *df* does). With Python 3.13 or newer, on all other platforms, and if the
+	call fails, it uses ``shutil.disk_usage()``.
 
 	Note:
-		Check from time to time whether a newer Python version fixes ``shutil.disk_usage()`` / ``os.statvfs()``
-		on macOS. Then the macOS-specific code can be removed. Last checked: Python 3.12 (2026-12-10).
+		Python 3.13 fixed ``shutil.disk_usage()`` on macOS (checked with Python 3.13.2 and 3.15.3 on 2026-12-27).
+		Python 3.12.1 still has the bug. Remove the macOS-specific code when support for Python 3.12 is dropped.
 """
 
 from __future__ import annotations
 from typing import NamedTuple, Optional, Callable, Any
 import ctypes, ctypes.util, os, pathlib, platform, shutil, sys
+
+
+_useDarwinStatfs = sys.platform == 'darwin' and sys.version_info < (3, 13)
+""" Whether to determine the disk usage with the macOS *statfs()* function instead of ``shutil.disk_usage()``,
+	which reports wrong values for large volumes on macOS before Python 3.13. """
 
 
 class DiskUsage(NamedTuple):
@@ -48,7 +53,7 @@ def diskUsage(path: str|pathlib.Path) -> DiskUsage:
 		Raises:
 			OSError: If the disk usage cannot be determined, e.g. because the path does not exist.
 	"""
-	if sys.platform == 'darwin' and (usage := _darwinDiskUsage(path)) is not None:
+	if _useDarwinStatfs and (usage := _darwinDiskUsage(path)) is not None:
 		return usage
 	total, used, free = shutil.disk_usage(path)
 	return DiskUsage(total, used, free, _findMountPoint(path))
@@ -95,6 +100,10 @@ class _DarwinStatFS(ctypes.Structure):
 		('f_flags_ext', ctypes.c_uint32),		# extended flags
 		('f_reserved', ctypes.c_uint32 * 7),	# reserved for future use
 	]
+	"""	The fields of the structure as (name, ctypes type) pairs, as required by *ctypes*.
+		Their order and types must match the C structure exactly, because *statfs()* writes into
+		the memory at these offsets. Each field is accessible as an attribute of the same name,
+		e.g. *f_blocks*. """
 
 
 _darwinStatfs: Optional[Callable[..., Any]] = None

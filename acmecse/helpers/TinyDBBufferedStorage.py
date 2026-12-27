@@ -103,6 +103,8 @@ class TinyDBBufferedStorage(JSONStorage):
 		# Close the handle, because on Windows an open file cannot be replaced.
 		self._handle.close()
 		self._handle = None
+		"""	The file handle of TinyDB's *JSONStorage* base class. It is only used to read the database file
+			during initialization, and is always *None* afterwards. Writes go through `_writeFile()` instead. """
 
 		# only start the file write thread at all if the access mode is not read only
 		if self._mode == 'r+':

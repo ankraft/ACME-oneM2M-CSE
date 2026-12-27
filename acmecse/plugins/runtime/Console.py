@@ -97,14 +97,15 @@ class Console(ConsoleBase):
 		'interruptContinous',
 		'previousTreeRi',
 		'previousInspectRi',
-		'previosInspectChildrenRi',
+		'previousInspectChildrenRi',
 		'previousScript',
 		'previousArgument',
 		'previousGraphRi',
 		'previousRequestRi',
 		'previousExportRi',
 		'previousInstanceExportRi',
-		'tuiApp',
+		'previousAccessRi',
+		'previousAccessOriginator',
 		
 		'treeMode',
 	)
@@ -131,7 +132,8 @@ class Console(ConsoleBase):
 		self.previousRequestRi = ''
 		""" Resource ID of the previous request display. This is used as the default value for the next request display. """
 
-		self.previosInspectChildrenRi = ''
+		self.previousInspectChildrenRi = ''
+		""" Resource ID of the previous inspection of a resource and its children. This is used as the default value for the next inspection of a resource and its children. """
 
 		self.previousAccessRi = ''
 		""" Resource ID of the previous access rights display. This is used as the default value for the next access rights display. """
@@ -616,8 +618,8 @@ Available under the BSD 3-Clause License
 		"""
 		L.console('Inspect Resource and Children', isHeader = True)
 		L.off()		
-		if (ri := L.consolePrompt('ri', default = self.previosInspectChildrenRi)):
-			self.previosInspectChildrenRi = ri
+		if (ri := L.consolePrompt('ri', default = self.previousInspectChildrenRi)):
+			self.previousInspectChildrenRi = ri
 			try:
 				resource = self.dispatcher.retrieveResource(ri)
 				children = self.dispatcher.discoverResources(ri, originator = RC.cseOriginator)
