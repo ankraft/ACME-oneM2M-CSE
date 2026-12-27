@@ -63,6 +63,7 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [CSE] Updated &lt;SUB> CREATE and UPDATE procedures to validate the *enableEventNotificationOriginator* attribute correctly.
 - [DATABASE] Database backups are now stored in sub-directories of the backup directory, named by the UTC time of the backup. This is an ESTIMED project contribution.
 - [MGMT] Management commands that change the CSE's state must now be sent as POST requests: *reset*, *restart*, *shutdown*, *loglevel/&lt;level>*, *requests/enable*, *requests/disable*, *registrations/refresh*, and *creds/reload*. GET requests are now only used to retrieve information. THIS IS A BREAKING CHANGE.
+- [MISC] Python 3.12 is now the minimum required version to run the CSE, because some libraries no longer provide security fixes for Python 3.11. The Docker image now uses Python 3.13.
 
 ### Fixed
 - [CSE] Fixed &lt;ACP> *accessControlOriginators* wildcard matching to follow TS-0003's rules: a "*" no longer matches across a "/", and matching is now aware of absolute, SP-relative, and CSE-relative addressing. Added validation to reject a "*" that is not the last character of a segment. Added test cases for this.

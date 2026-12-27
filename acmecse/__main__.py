@@ -11,8 +11,8 @@
 """
 
 import os, re, sys
-if sys.version_info < (3, 11):
-	print('Python version >= 3.11 is required')
+if sys.version_info < (3, 12):
+	print('Python version >= 3.12 is required')
 	quit(1)
 
 import argparse

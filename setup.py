@@ -31,7 +31,7 @@ setup(
 
 	classifiers=[
 		'License :: OSI Approved :: BSD License',
-		'Programming Language :: Python :: 3.11',
+		'Programming Language :: Python :: 3.12',
 	],
 	description='An open source CSE Middleware for Education',
 	entry_points={
@@ -41,6 +41,7 @@ setup(
 		]
 	},
 	include_package_data=True,
+	python_requires='>=3.12',
 	install_requires=[
 		'cachetools',
 		'coapthon3-acme-cse',
