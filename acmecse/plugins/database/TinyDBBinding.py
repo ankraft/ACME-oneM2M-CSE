@@ -750,7 +750,7 @@ class TinyDBBinding(DBBinding):
 		if not srn:
 			with self.lockResources:
 				if ri:
-					_r = self.tabResources.get(doc_id = ri)	# type:ignore[arg-type]
+					_r = self.tabResources.get(doc_id = ri)	# type:ignore[arg-type, call-overload]
 					return [_r] if _r else [] 	# type:ignore[list-item]
 				elif csi:
 					return cast(list[JSON], self.tabResources.search(self.resourceQuery.csi == csi))
@@ -825,13 +825,13 @@ class TinyDBBinding(DBBinding):
 
 		# First, find the ri for the srn if one is given. This overrides the ri parameter.
 		if srn:
-			if (_r := self.tabStructuredIDs.get(doc_id = srn)):	# type:ignore[arg-type, assignment]
+			if (_r := self.tabStructuredIDs.get(doc_id = srn)):	# type:ignore[arg-type, call-overload, assignment]
 				ri = _r['ri'] if _r else None 
 			else:
 				return []
 		if ri:
 			with self.lockIdentifiers:
-				_r = self.tabIdentifiers.get(doc_id = ri)	# type:ignore[arg-type, assignment]
+				_r = self.tabIdentifiers.get(doc_id = ri)	# type:ignore[arg-type, call-overload, assignment]
 				return cast(list[JSON], [_r]) if _r else []
 		return []
 
@@ -865,7 +865,7 @@ class TinyDBBinding(DBBinding):
 			self.tabChildResources.remove(doc_ids = [ri])	# type:ignore[arg-type, list-item]
 
 			# Remove (ri, ty) tuple from parent record, for the given ri
-			_r:Document = self.tabChildResources.get(doc_id = pi) # type:ignore[arg-type, assignment]
+			_r:Document = self.tabChildResources.get(doc_id = pi) # type:ignore[arg-type, call-overload, assignment]
 			_ch = _r['ch']
 			for _slist in _ch:
 				if _slist[0] == ri:
@@ -880,7 +880,7 @@ class TinyDBBinding(DBBinding):
 		# First convert ty to a list if it is just an int
 		if isinstance(ty, int):
 			ty = [ty]
-		_r:Document = self.tabChildResources.get(doc_id = pi) #type:ignore[arg-type, assignment]
+		_r:Document = self.tabChildResources.get(doc_id = pi) #type:ignore[arg-type, call-overload, assignment]
 		if _r:
 			if ty is None:	# optimization: only check ty once for None (meaining all types are valid)
 				return [ c[0] for c in _r['ch'] ]
@@ -895,7 +895,7 @@ class TinyDBBinding(DBBinding):
 								  pi:Optional[str] = None) -> Optional[list[JSON]]:
 		with self.lockSubscriptions:
 			if ri:
-				_r:Document = self.tabSubscriptions.get(doc_id =  ri)	# type:ignore[arg-type, assignment]
+				_r:Document = self.tabSubscriptions.get(doc_id =  ri)	# type:ignore[arg-type, call-overload, assignment]
 				return cast(list[JSON], [_r]) if _r else []
 			if pi:
 				return cast(list[JSON], self.tabSubscriptions.search(self.subscriptionQuery.pi == pi))
@@ -973,7 +973,7 @@ class TinyDBBinding(DBBinding):
 
 	def getActionRep(self, ri:str) -> Optional[JSON]:
 		with self.lockActions:
-			return cast(list[JSON], self.tabActions.get(doc_id = ri))	# type:ignore[arg-type, return-value]
+			return cast(list[JSON], self.tabActions.get(doc_id = ri))	# type:ignore[arg-type, call-overload, return-value]
 
 
 	def searchActionsReprsForSubject(self, subjectRi:str) -> Sequence[JSON]:
@@ -993,7 +993,7 @@ class TinyDBBinding(DBBinding):
 
 	def removeActionRepr(self, ri:str) -> bool:
 		with self.lockActions:
-			if self.tabActions.get(doc_id = ri):	# type:ignore[arg-type]
+			if self.tabActions.get(doc_id = ri):	# type:ignore[arg-type, call-overload]
 				return len(self.tabActions.remove(doc_ids = [ri])) > 0	# type:ignore[arg-type, list-item]
 			return False
 
@@ -1051,7 +1051,7 @@ class TinyDBBinding(DBBinding):
 
 	def getSchedule(self, ri:str) -> Optional[JSON]:
 		with self.lockSchedules:
-			return cast(list[JSON], self.tabSchedules.get(doc_id = ri))	# type:ignore[arg-type, return-value]
+			return cast(list[JSON], self.tabSchedules.get(doc_id = ri))	# type:ignore[arg-type, call-overload, return-value]
 	
 
 	def searchSchedulesForParent(self, pi:str) -> list[JSON]:
@@ -1076,7 +1076,7 @@ class TinyDBBinding(DBBinding):
 
 	def getOriginator(self, originator: str) -> Optional[Tuple[str, OriginatorType]]:
 		with self.lockOriginators:
-			return cast(Optional[Tuple[str, OriginatorType]], self.tabOriginators.get(doc_id=originator))	# type:ignore[arg-type]
+			return cast(Optional[Tuple[str, OriginatorType]], self.tabOriginators.get(doc_id=originator))	# type:ignore[arg-type, call-overload]
 
 
 	def addOriginator(self, originatorStructure: JSON, originator: str) -> bool:

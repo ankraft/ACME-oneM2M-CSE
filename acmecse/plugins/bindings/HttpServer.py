@@ -169,7 +169,7 @@ class HttpServer(object):
 		if Configuration.http_cors_enable:
 			logging.getLogger('flask_cors').level = logging.DEBUG	# switch on flask-cors internal logging
 			L.isInfo and L.log('CORS is enabled for the HTTP server.')
-			CORS(self.flaskApp, resources=Configuration.http_cors_resources)
+			CORS(self.flaskApp, resources=Configuration.http_cors_resources)	# type:ignore[arg-type]
 		else:
 			L.isDebug and L.logDebug('CORS is NOT enabled for the HTTP server.')
 
