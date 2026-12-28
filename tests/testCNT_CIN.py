@@ -697,7 +697,7 @@ def run(testFailFast:bool) -> TestResult:
 		# Not sure that this test is correct. When we delete the CNT, the CSE should delete all CINs
 		# and then the CNT. But since disr is True, the CSE should not delete the CINs and thus not delete 
 		# the CNT. But this would mean the CNT cannot be deleted at all, which is not correct. 
-		# 'test_deleteCNTwithCINandDisr', 
+		# TODO 'test_deleteCNTwithCINandDisr', 	# Needs discussion, see above
 
 		'test_autoDeleteCINnoNotifiction',
 		'test_deleteCNT',

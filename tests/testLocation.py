@@ -1581,6 +1581,7 @@ def run(testFailFast:bool) -> TestResult:
 		'test_geoQueryMultiLinestringOutsidePolygon',
 		'test_geoQueryMultiLineContainsPoint',
 		'test_geoQueryMultiLineContainsPointFail',
+		'test_geoQueryPointIntersectsLineString',
 		'test_geoQueryPointIntersectsMultiLine',
 		'test_geoQueryPointIntersectsMultiLineFail',
 		'test_geoQueryLineStringIntersectsMultiLine',

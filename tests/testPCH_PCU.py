@@ -501,6 +501,7 @@ def run(testFailFast:bool) -> TestResult:
 		'test_createSUB2underCNTAnswerWithWrongAnswerFail',
 
 		# Aggregation
+		# 'test_updatePCHaggregate',
 		'test_aggregation',
 		'test_aggregationR3'
 

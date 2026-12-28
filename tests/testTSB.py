@@ -228,6 +228,7 @@ def run(testFailFast:bool) -> TestResult:
 		'test_createTSBBcniDefault',
 		'test_createTSBBcntDefault',
 		'test_createTSBPeriodic',
+		'test_createTSBBcntNoBcnrFail',
 	])
 
 	# Run the tests
