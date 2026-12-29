@@ -24,7 +24,7 @@ designed for education and small trials. It is installed via pip (`pip install a
 or by cloning the GitHub repo. All documentation lives at **https://acmecse.net** (MkDocs /
 Material for MkDocs). The GitHub repo is **https://github.com/ankraft/ACME-oneM2M-CSE**.
 
-Current release as of skill authoring: **v2026.05**. Always note if the user might be on
+Current release as of skill authoring: **v2026.12**. Always note if the user might be on
 a different version, and suggest checking the site for the latest.
 
 ---
@@ -87,6 +87,7 @@ Use these URLs directly — do not guess or construct URLs.
 | Page | URL |
 |---|---|
 | Infrastructure Diagrams | https://acmecse.net/setup/Operation-diagrams/ |
+| Monitoring (storage, free disk space) | https://acmecse.net/setup/Operation-monitoring/ |
 | CSE Management API | https://acmecse.net/setup/Operation-management/ |
 | MQTT Broker | https://acmecse.net/setup/Operation-mqtt/ |
 | Upper Tester | https://acmecse.net/setup/Operation-uppertester/ |
@@ -137,6 +138,7 @@ Use these URLs directly — do not guess or construct URLs.
 | Onboarding Tool | https://acmecse.net/development/tools/OnboardingTool/ |
 | Zookeeper Tool | https://acmecse.net/development/tools/ZookeeperTool/ |
 | Hashing Credentials | https://acmecse.net/development/tools/HashCredentials/ |
+| DAS Server tool (Dynamic Authorization Server) | https://acmecse.net/development/tools/DASServer/ |
 
 ### Internal API Documentation (api.acmecse.net)
 
@@ -165,6 +167,20 @@ Use `web_fetch` on specific class/module URLs for detailed API questions. Key en
 | Developing an Example Plugin | https://acmecse.net/plugins/PluginExample/ |
 | CSE Core Plugins | https://acmecse.net/plugins/PluginCorePlugins/ |
 | HowTos Index | https://acmecse.net/howtos/HowTos/ |
+
+### HowTos
+
+| Page | URL |
+|---|---|
+| Authentication between CSEs | https://acmecse.net/howtos/AuthenticationBetweenCSEs/ |
+| Docker | https://acmecse.net/howtos/Docker/ |
+| Experimental WebSocket Binding | https://acmecse.net/howtos/ExperimentalWebSocketBinding/ |
+| Exporting Resources & Data | https://acmecse.net/howtos/ExportResources/ |
+| Pyenv Setup (Python versions, virtual environments) | https://acmecse.net/howtos/HowTo-pyenv/ |
+| Raspberry Pi | https://acmecse.net/howtos/RaspberryPi/ |
+| Resource Editor Syntax Highlighting | https://acmecse.net/howtos/EnablingSyntaxHighlighting/ |
+| How to Interconnect Service Providers | https://acmecse.net/howtos/ServiceProviderRegistration/ |
+| Stand-alone Web UI | https://acmecse.net/howtos/StandAloneWebUI/ |
 
 ---
 
@@ -199,9 +215,18 @@ Always use `web_fetch` to retrieve the relevant page before answering. Pick the
 | Running the test suite, test config | development/UnitTests |
 | Which test covers feature X / does ACME CSE test X | UnitTests + the matching Test Reference area page (see table above) |
 | oneM2M concepts, terminology | home/oneM2M-introduction/ + home/Supported/ |
-| Docker | HowTos (search for Docker howto) |
+| Docker | howtos/Docker |
+| Python version, pyenv, virtual environments | Installation + howtos/HowTo-pyenv |
+| Raspberry Pi installation | howtos/RaspberryPi + Installation |
+| Authentication between CSEs, CSE credentials | howtos/AuthenticationBetweenCSEs + Certificates |
+| Connecting service providers, SP-relative registration | howtos/ServiceProviderRegistration + Configuration-registrations |
+| Exporting resources or data | howtos/ExportResources |
+| Web UI as a stand-alone application | howtos/StandAloneWebUI + Web UI |
+| Management API, remote restart/shutdown, log level, config upload, config backup restore and fallback | Operation-management |
+| Disk space, storage usage, CSE status monitoring | Operation-monitoring + Operation-management |
 | Zookeeper config | Configuration-introduction + tools/ZookeeperTool |
 | Environment variables / secrets | Configuration-introduction (env vars section) |
+| Dynamic Authorization Server, dynamic ACP consultation, TS-0003 §7.3 | tools/DASServer |
 
 ---
 
@@ -227,25 +252,23 @@ Every `Configuration-*` page follows a consistent pattern. When parsing:
 
 ---
 
----
-
 ## Unit Test Reference — Area Guide
 
-42 test modules, 1077 individual test cases, grouped into 10 functional areas. Use this
+45 test modules, 1189 individual test cases, grouped into 10 functional areas. Use this
 to pick the right Test Reference page without fetching all of them.
 
 | Area | Covers | Modules | Tests |
 |---|---|---|---|
-| Core CSE & Registration | CSE bootstrap, AE/CSEBase registration | 5 | 81 |
-| Containers & Data | Container, ContentInstance, FlexContainer, data resources | 8 | 190 |
-| Access Control & Security | ACP, access control policies, auth | 2 | 72 |
-| Subscriptions & Notifications | Subscription resource, notification delivery | 5 | 202 |
+| Core CSE & Registration | CSE bootstrap, AE/CSEBase registration | 4 | 71 |
+| Containers & Data | Container, ContentInstance, FlexContainer, data resources | 9 | 211 |
+| Access Control & Security | ACP, access control policies, DAC (dynamic authorization), auth | 2 | 97 |
+| Subscriptions & Notifications | Subscription resource, notification delivery | 5 | 205 |
 | Groups & Actions | Group resource, fanOutPoint, Action resource | 3 | 80 |
-| Discovery, Requests & Expiration | Filter criteria, discovery, request expiration | 4 | 100 |
-| Management, Location, Scheduling & Policies | mgmtObj, Location, Schedule, policies | 6 | 221 |
-| Polling Channels | PollingChannel resource, long polling | 2 | 26 |
-| Remote CSE / Inter-CSE | CSE-to-CSE registration, remote resource access | 4 | 54 |
-| Load & Miscellaneous | Load/stress tests, misc edge cases | 3 | 51 |
+| Discovery, Requests & Expiration | Filter criteria, discovery, request expiration | 4 | 108 |
+| Management, Location, Scheduling & Policies | mgmtObj, Node, TriggerRequest, Location, LocationPolicy, Schedule, PolicyDeletionRules | 7 | 260 |
+| Polling Channels | PollingChannel resource, long polling | 2 | 30 |
+| Remote CSE / Inter-CSE | CSE-to-CSE registration, remote resource access, announcements, remote ACP references, S-type AE registration | 6 | 67 |
+| Load & Miscellaneous | Load/stress tests, misc edge cases, AE contact lists | 3 | 60 |
 
 Each Test Reference page lists, per test module: the test file name, individual test
 methods, and the actual CRUD/NOTIFY operations + expected response codes exercised
@@ -285,7 +308,7 @@ Ctrl-C can cause data corruption.
 ```
 ## Installation
 
-**Requirements:** Python 3.11 or newer (Python 3.13 recommended; 3.14 not yet tested).
+**Requirements:** Python 3.12 or newer (Python 3.13 recommended; 3.14 not yet tested).
 
 **Quickstart (pip):**
 ```
@@ -378,3 +401,8 @@ If the user's question touches any of these, reproduce the warning verbatim:
 The docs reflect the current release. If the user mentions a specific version or
 asks about changelog/roadmap items, fetch https://acmecse.net/home/Roadmap/ and
 check the GitHub releases page at https://github.com/ankraft/ACME-oneM2M-CSE/releases.
+
+Management API: in v2026.05, management commands that change the CSE's state (e.g. `reset`,
+`restart`, `shutdown`, `loglevel/<level>`) are GET requests. In later versions they must be
+sent as POST requests, and GET only retrieves information. The documentation describes the
+newer behaviour. If the user is on v2026.05 or older, point out this difference.

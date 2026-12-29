@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Calendar Versioning](https://calver.org).
 
 
-## [2026.DEV] - unreleased 
+## [2026.12] - 2026-12-29
 
 ### Added
 - [CSE] Added support for the notification's *subscribedTo* attribute.
