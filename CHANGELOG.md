@@ -88,7 +88,17 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [MISC] Improved handling of console command exceptions and better SIGTERM signal handling to ensure graceful shutdown of the CSE. This is an ESTIMED project contribution.
 
 
-### Removed
+## [2026.05.3] - 2026-10-12
+
+### Fixed
+- [MISC] Added missing changes.
+
+
+## [2026.05.2] - 2026-10-12
+
+### Fixed
+- [CSE] Fixed potential crash when sending requests over MQTT.
+- [CSE] Fixed problem with argument parsing of HTTP content-type headers.
 
 
 ## [2026.05.1] - 2026-05-26
