@@ -3,7 +3,7 @@
 # ACME oneM2M CSE
 An open source CSE Middleware for Education.
 
-Version 2026.12
+Version 2026.DEV
 
 [![oneM2M](https://img.shields.io/badge/oneM2M-f00)](https://www.onem2m.org) [![Python](https://img.shields.io/badge/Python-3.12-blue)](https://www.python.org) [![Maintenance](https://img.shields.io/badge/Maintained-Yes-52C82D.svg)](https://github.com/ankraft/ACME-oneM2M-CSE/graphs/commit-activity) [![License](https://img.shields.io/badge/License-BSD%203--Clause-52C82D)](LICENSE) ![MyPy](https://img.shields.io/badge/MyPy-covered-52C82D)  
 [![](https://img.shields.io/pypi/v/acmecse)](https://pypi.org/project/acmecse/) [![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/ankraft/ACME-oneM2M-CSE/main.yml?label=docs)](https://acmecse.net)   
@@ -25,24 +25,6 @@ Please see the [Changelog](CHANGELOG.md) and this [discussion](https://github.co
 
 ### Highlights in this release
 
-- **Request and response interceptors.**  
-  Plugins can now hook into the CSE's request processing to inspect and modify requests and responses before they are processed by the CSE or sent to a target. Request pre-processing and request recording are now implemented as interceptor plugins themselves.
-- **Trigger Requests.**  
-  Support for oneM2M Trigger Requests, handled by a new TriggerManager through plugins. A default plugin is provided for testing the trigger functionality.
-- **First support for Dynamic Authorization.**  
-  The &lt;DAC> resource and a first version of a Dynamic Authorization Server (DAS) in *tools/DAS Server*. This is not yet complete and will be extended in the next releases.
-- **Release-version-aware validation.**  
-  Attributes are validated against the oneM2M release version indicated in a request (*rvi*), and attributes that are not valid for that release are removed from sent requests and responses.
-- **More robust operation.**  
-  Periodic database backups with multiple generations, atomic TinyDB writes, and retrying of writes that failed, e.g. because the disk was full. The configuration file can be uploaded via the management API, with automatic backups and a fallback to the last working configuration. The CSE also reports the free space of the storage it uses.
-- **Extended management API.**  
-  Management of HTTP and WebSocket credentials, retrieval of attribute and resource type policies, and storage usage information.  
-  **Breaking change:** Management commands that change the CSE's state must now be sent as POST requests.
-- **New oneM2M features**, such as the JSON-path content filter in discovery requests, the &lt;container> *maxByteSizePerInstance* attribute, and the notification's *subscribedTo* attribute.
-- **Access information** for individual resources in the console and the Text UI, and fixed &lt;ACP> wildcard matching that now follows the rules of TS-0003.
-- **Python 3.12** is now the minimum required Python version.
-
-Many of these changes are contributions from the ESTIMED project.
 
 ### What to expect in the next release
 
