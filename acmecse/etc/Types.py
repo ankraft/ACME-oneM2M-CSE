@@ -14,7 +14,7 @@ from typing import Tuple, cast, Dict, Any, List, Union, Sequence, Callable, Opti
 from copy import deepcopy
 import traceback, logging, sys, base64
 from dataclasses import dataclass, field, astuple
-from enum import auto
+from enum import Enum, auto
 from ..helpers.ACMEIntEnum import ACMEIntEnum
 from ..helpers.EventManager import Event
 from ..etc.ResponseStatusCodes import ResponseStatusCode
@@ -180,6 +180,8 @@ class ResourceTypes(ACMEIntEnum):
 	"""	SIM ManagementObject specialization. """
 	MNWK			= 1031	# mobileNetwork
 	"""	MobileNetwork ManagementObject specialization. """
+	STOR			= 1032	# storage
+	""" Storage ManagementObject specialization. """
 
 	# Announced Resources
 
@@ -259,6 +261,8 @@ class ResourceTypes(ACMEIntEnum):
 	"""	Announced SIM ManagementObject specialization. """
 	MNWKAnnc		= -30031
 	"""	Announced MobileNetwork ManagementObject specialization. """
+	STORAnnc		= -30032
+	"""	Announced Storage ManagementObject specialization. """
 
 	def typeShortname(self) -> str:
 		"""	Get the resource type name.
@@ -352,6 +356,26 @@ class ResourceTypes(ACMEIntEnum):
 				The FactoryCallableT for the ResourceType.
 		"""	
 		return resourceTypeDetails.get(self).factory
+	
+
+	@classmethod
+	def shortNames(cls) -> list[str]:
+		"""	Return a list of all resource type short names.
+
+			Return:
+				List of all resource type short names.
+		"""
+		return list(_resourceNamesTypes.keys())
+
+
+	@classmethod
+	def mgmtObjShortNames(cls) -> list[str]:
+		"""	Return a list of all mgmtObj specialization resource type short names.
+
+			Return:
+				List of all mgmtObj specialization resource type short names.
+		"""
+		return _resourceTypesMgmtObjSpecializationNames	
 
 
 	@classmethod
@@ -414,7 +438,7 @@ class ResourceTypes(ACMEIntEnum):
 
 
 	@classmethod
-	def isContainerResource(cls, ty:int) -> bool:
+	def isContainerResource(cls, ty: int) -> bool:
 		"""	Test whether a resource type is a container resource type.
 
 			Args:
@@ -423,6 +447,22 @@ class ResourceTypes(ACMEIntEnum):
 				*True* if the resource type is a container resource.
 		"""
 		return ty in _resourceTypesContainerResourcesSet
+
+
+	@classmethod
+	def resourceTypeNameByMgd(cls, mgd: int) -> Tuple[str, Optional[str]]:
+		"""	Return the resource type name for a mgmtObj specialization, and the
+			name of its announced resource type, if any.
+
+			Args:
+				mgd: Management DefinitionType to test.
+			Return:
+				A tuple with the resource type name for the mgmtObj specialization, and,
+				if available, the name of its announced resource type, or *None* otherwise.
+		"""
+		desc = resourceTypeDetails.get(mgd)	# type: ignore [call-overload]
+		return (desc.typeName,
+				resourceTypeDetails[desc.announcedType].typeName if desc.announcedType is not None else None)
 	
 
 	@classmethod
@@ -529,8 +569,14 @@ _resourceTypesInstanceResourcesSet:list[ResourceTypes] = []
 _resourceTypesContainerResourcesSet:list[ResourceTypes] = []
 """	List of container resources. """
 
+_resourceTypesMgmtObjSpecializations:list[ResourceTypes] = []
+""" List of mgmtObj specialization resource types. """
+
 _resourceTypesVirtualResourcesNames:list[str] = []
 """	List of unique virtual resource names. """
+
+_resourceTypesMgmtObjSpecializationNames:list[str] = []
+""" List of mgmtObj specialization resource type names. """
 
 _resourceTypesNames:dict[ResourceTypes, str] = {}
 """ Mapping between oneM2M resource types to type names. """
@@ -588,7 +634,7 @@ class ResourceDescription():
 	"""	Whether the resource type can be updated by a request. """
 	isRequestDeletable: bool = True	# Can be deleted by a request
 	"""	Whether the resource type can be deleted by a request. """
-	isNotificationEntity: bool = False	# Is a direct notification target
+	isNotifiable: bool = False	# Is a direct notification target
 	"""	Whether the resource type is a direct notification target. """
 	isSpecializationBaseResource: bool = False
 	""" Whether the resource type is a specialization resource, i.e. a mgmtObj or Fcnt specialization or an announced resource. """
@@ -682,6 +728,15 @@ class BasicType(ACMEIntEnum):
 	"""	IPv6 address. """
 	token				= auto()	# xs:token
 	"""	XML token. """
+	externalID			= auto()	# m2m:externalID
+	"""	oneM2M external ID. """
+	triggerRecipientID	= auto()	# m2m:triggerRecipientID
+	"""	oneM2M triggerRecipientID. """
+	originatorPattern	= auto()	# m2m:originatorPattern
+	"""	oneM2M originator pattern. This is similar to an originator ID but may include wildcards for matching multiple originators. """
+	pointOfAccess		= auto()	# m2m:pointOfAccess
+	"""	oneM2M point of access. This is a URL."""
+
 
 	# aliases. Always put at the end! Seems cause confusion with python < 3.11
 	time				= timestamp	# alias type for time
@@ -927,6 +982,156 @@ class Permission(ACMEIntEnum):
 		return [ p for p in Permission if p != Permission.ALL and p & bitfield ]
 		
 
+class AccessReason(Enum):
+	"""	The check in `SecurityManager.getAccessDecision()` that decided whether access is
+		granted or denied. The same reason can lead to either outcome; see `AccessDecision.allowed`.
+	"""
+
+	ACP_CHECKS_DISABLED = 'ACP checks are disabled'
+	"""	Access is granted because ACP checks are disabled in the configuration
+		(*[cse.security].enableACPChecks*). """
+
+	CSE_ADMIN = 'CSE admin originator'
+	"""	Access is granted because the originator is the CSE admin and *[cse.security].fullAccessAdmin*
+		is enabled, or because there is no originator (an internal request). """
+
+	CSE_ID = 'CSE-ID of this CSE'
+	"""	Access is granted because the originator is one of the CSE-IDs of this CSE. """
+
+	CSE_NOTIFY = 'CSE sends a notification'
+	"""	Access is granted because this CSE requests the NOTIFY permission. """
+
+	INVALID_PERMISSION = 'Invalid requested permission'
+	"""	Access is denied because the requested permission is missing or not a valid permission value. """
+
+	REGISTRATION = 'Allowed registration originator'
+	"""	A CREATE of an <AE>, <CSR> or <CSEBaseAnnc> resource is decided by the allowed registration
+		originators in the configuration (*[cse.registration].allowedAEOriginators* and
+		*allowedCSROriginators*). Access can be granted or denied. """
+
+	ANNOUNCEMENT = 'Announcement originator'
+	"""	A request for an announced resource type is decided by whether the originator is an allowed
+		CSR originator (*[cse.registration].allowedCSROriginators*) or the CSE of the parent resource.
+		Access can be granted or denied.
+
+		Access to an existing announced resource is also granted with this reason if the originator
+		is an allowed CSR originator and the resource's *link* points to the originator. """
+
+	ANNOUNCEMENT_TARGET = 'Announcement target'
+	"""	Access is granted for an UPDATE because the resource is announced to the originator
+		(the originator is in the resource's *at* attribute). """
+
+	CSEBASE_RETRIEVE = 'RETRIEVE of the CSEBase'
+	"""	A RETRIEVE of the <CSEBase> resource is granted to a registrar or remote CSE that is an allowed
+		originator, or to a registered AE. """
+
+	PCH_PARENT_ORIGINATOR = 'Originator of the parent of the PCH'
+	"""	Access to a <PCH> resource is decided by whether the originator is the originator of the
+		<PCH>'s parent resource. Access can be granted or denied. """
+
+	MEMBERS_ACCESS_CONTROL_POLICY = 'Group membersAccessControlPolicyIDs'
+	"""	Access to the members of a <GRP> resource (via its *fopt* virtual resource) is decided by the
+		ACPs in the group's *membersAccessControlPolicyIDs* attribute. Access can be granted or denied. """
+
+	ACP_SELF_PRIVILEGES = 'ACP self-privileges'
+	"""	Access to an <ACP> or <ACPAnnc> resource is decided by the ACP's own *selfPrivileges*.
+		Access can be granted or denied. """
+
+	SUBSCRIPTION_PARENT_RETRIEVE = 'RETRIEVE permission on the subscribed-to resource'
+	"""	Access is denied for a <SUB> CREATE because the originator lacks the RETRIEVE permission on
+		the subscribed-to (parent) resource. """
+
+	CUSTODIAN = 'Custodian of the resource'
+	"""	Access is granted because the resource has no *acpi* or *daci* attributes set,
+		and the originator is the resource's custodian. """
+
+	CREATOR = 'Creator of the resource'
+	"""	Access is granted because the resource has no *acpi*, *daci* or *custodian* attributes set,
+		and the originator is the resource's creator. """
+
+	NO_ACCESS_CONTROL = 'No acpi, daci, custodian, or creator access'
+	"""	Access is denied because the resource has no *acpi* or *daci* attributes set, and neither
+		the custodian, the creator, nor an inherited decision from the parent resource grants access.
+		This is also the reason if the parent resource to inherit from cannot be retrieved. """
+
+	ACCESS_CONTROL_RULE = 'Access control rule'
+	"""	Access is granted by an access control rule of an ACP in the resource's *acpi* attribute. """
+
+	DYNAMIC_AUTHORIZATION = 'Dynamic authorization'
+	"""	Access is granted by an access control rule that a Dynamic Authorization Server provided
+		via the resource's *daci* attribute. """
+
+	ACCESS_CONTROL_ATTRIBUTES = 'Access control attributes'
+	"""	No rule grants access to the whole resource, but some rules grant access to certain attributes
+		(*accessControlAttributes*). Access depends on whether all affected attributes are allowed.
+		Access can be granted or denied. """
+
+	ACCESS_CONTROL_ATTRIBUTES_UNCHECKED = 'Access control attributes, not checked without a request'
+	"""	As `ACCESS_CONTROL_ATTRIBUTES`, but for an UPDATE or CREATE without a request, for example when
+		explaining access. The affected attributes come with a request, so they cannot be checked.
+		Access is reported as denied, and `AccessDecision.attributes` lists the allowed attributes. """
+
+	NO_MATCHING_RULE = 'No matching access control rule'
+	"""	Access is denied because no check above applies, and no access control rule of the
+		resource's ACPs or dynamic authorizations grants access. """
+
+
+@dataclass(slots=True)	# Not frozen: creating frozen instances is about twice as slow, and this is on the hot path
+class AccessDecision():
+	"""	The result of an access decision by `SecurityManager.getAccessDecision()`. Treat it as read-only. """
+
+	allowed: bool
+	"""	Whether access is granted. """
+
+	reason: AccessReason
+	"""	The check that decided. """
+
+	source: Optional[str] = None
+	"""	The resource ID of the ACP or DACI resource whose rule decided, or of the
+		subscribed-to resource for `AccessReason.SUBSCRIPTION_PARENT_RETRIEVE`. """
+
+	ruleIndex: Optional[int] = None
+	"""	The index of the deciding rule in the privileges of *source*. """
+
+	inheritedFrom: Optional[str] = None
+	"""	The resource ID of the parent resource, if the decision was inherited from it. """
+
+	attributes: Optional[list[str]] = None
+	"""	The attributes allowed by access control attributes, for
+		`AccessReason.ACCESS_CONTROL_ATTRIBUTES_UNCHECKED`. """
+
+
+@dataclass(slots=True)
+class AccessRule():
+	"""	An entry that can grant access to a resource, as listed by `SecurityManager.getAccessRules()`.
+		*source* and *ruleIndex* identify the same rule as in an `AccessDecision`.
+	"""
+
+	reason: AccessReason
+	"""	The kind of entry: `AccessReason.ACCESS_CONTROL_RULE`, `AccessReason.ACP_SELF_PRIVILEGES`,
+		`AccessReason.MEMBERS_ACCESS_CONTROL_POLICY`, `AccessReason.DYNAMIC_AUTHORIZATION`,
+		`AccessReason.CUSTODIAN`, or `AccessReason.CREATOR`. """
+
+	source: Optional[str] = None
+	"""	The resource ID of the ACP or DACI resource, or of the resource for custodian and creator. """
+
+	ruleIndex: Optional[int] = None
+	"""	The index of the rule in the privileges of *source*. """
+
+	acr: Optional[JSON] = None
+	"""	The access control rule. *None* for dynamic authorization, custodian, and creator,
+		and when *source* could not be retrieved. """
+
+	originator: Optional[str] = None
+	"""	The custodian or creator. """
+
+	inheritedFrom: Optional[str] = None
+	"""	The resource ID of the parent resource, if the entry is inherited from it. """
+
+	error: Optional[str] = None
+	"""	Why *source* could not be retrieved. """
+
+
 ##############################################################################
 #
 #	Operation related
@@ -949,6 +1154,8 @@ class Operation(ACMEIntEnum):
 	"""	DISCOVERY operation (special form of a RETRIEVE operation) """
 	NA 					= -1
 	"""	Not applicable """
+	ALL					= -3
+	"""	ALL operations. """
 
 
 	def permission(self) -> Permission:
@@ -1226,6 +1433,24 @@ class EventCategory(ACMEIntEnum):
 #	Content Serializations
 #
 
+# A bit of optimization: We store the supported content serializations in a tuple. 
+_supportedContentSerializations = (	'application/json',
+									'application/vnd.onem2m-res+json', 
+									'application/cbor',
+									'application/vnd.onem2m-res+cbor' 
+								  )
+"""	A list of supported media types for content serialization for http communication."""
+
+_supportedContentSerializationsSimple = (	'json',
+											'cbor'
+										)
+"""	A list of supported simple content serializations for oneM2M IDs. This ist just the simplified names like 'json' and 'cbor'."""
+
+_supportedContentSerializationsWS = (	'oneM2M.json', 
+										'oneM2M.cbor' 
+									)
+"""	A list of supported media types for content serialization for WebSocket communication."""
+
 class ContentSerializationType(ACMEIntEnum):
 	"""	Content Serialization Types 
 	"""
@@ -1321,16 +1546,24 @@ class ContentSerializationType(ACMEIntEnum):
 	
 
 	@classmethod
-	def supportedContentSerializations(cls) -> list[str]:
+	def supportedContentSerializations(cls) -> Sequence[str]:
 		"""	Return a list of supported media types for content serialization.
 
 			Return:
 				A list of supported media types for content serialization.
 		"""
-		return [ 'application/json',
-				 'application/vnd.onem2m-res+json', 
-				 'application/cbor',
-				 'application/vnd.onem2m-res+cbor' ]
+		return _supportedContentSerializations
+
+
+	@classmethod
+	def supportedContentSerializationsSimple(cls) -> Sequence[str]:
+		"""	Return a simplified (only the names of the serializations)
+			list of supported media types for content serialization.
+
+			Return:
+				A list of supported media types for content serialization.
+		"""
+		return _supportedContentSerializationsSimple
 
 
 	@classmethod
@@ -1341,7 +1574,7 @@ class ContentSerializationType(ACMEIntEnum):
 			Return:
 				A list of supported media types for content serialization.
 		"""
-		return [ 'oneM2M.json', 'oneM2M.cbor' ]
+		return _supportedContentSerializationsWS
 
 
 	@classmethod
@@ -1385,17 +1618,6 @@ class ContentSerializationType(ACMEIntEnum):
 			case _:
 				return cls.UNKNOWN
 			
-
-	@classmethod
-	def supportedContentSerializationsSimple(cls) -> list[str]:
-		"""	Return a simplified (only the names of the serializations)
-			list of supported media types for content serialization.
-
-			Return:
-				A list of supported media types for content serialization.
-		"""
-		return [ cls.JSON.toSimple(), cls.CBOR.toSimple() ]
-
 
 	def __eq__(self, other:object) -> bool:
 		"""	Compare two ContentSerializationType enums for equality.
@@ -1986,6 +2208,18 @@ class TriggerStatus(ACMEIntEnum):
 	"""	Terminated. """
 
 
+class TriggerPurpose(ACMEIntEnum):
+	"""	Trigger Purpose.
+	"""
+	establishConnection = 1
+	""" Establish connection. """
+	registrationRequest = 2
+	""" Registration request. """
+	executeCRUD = 3
+	""" Execute CRUD operation. """
+	enrolmentRequest = 4
+	""" Enrolment request. """
+
 ##############################################################################
 #
 #	Result and Argument and Header Data Classes
@@ -2150,6 +2384,11 @@ class RequestType(ACMEIntEnum):
 	""" Undetermined. """
 
 
+class ContentFilterSyntax(ACMEIntEnum):
+	"""	Content filter syntax enumeration. """
+	JSON_PATH_SYNTAX = 1
+	"""	JSON Path syntax, as defined in TS-0001 Annex J.2"""
+
 @dataclass
 class FilterCriteria:
 	"""	Sub-structure for CSERequest.
@@ -2158,87 +2397,93 @@ class FilterCriteria:
 	"""
 
 	# Result handling
-	fu:FilterUsage = None
+	fu: FilterUsage = None
 	""" Filter usage. Default: conditional retrieval. """
 
-	fo:FilterOperation = None
+	fo: FilterOperation = None
 	""" Filter Operation. Default is *AND*. """
 
-	lim:int = None
+	lim: int = None
 	""" Limit filter criterion. Default is *sys.maxsize*. """
 
-	lvl:int = None
+	lvl: int = None
 	""" Level filter criterion. Default is *sys.maxsize*. """
 
-	ofst:int = None
+	ofst: int = None
 	"""	Offset filter criterion. Default is *1*. """
 
-	arp:str = None
+	arp: str = None
 	""" applyRelativePath. Default is *None*. """
 
 	# Conditions
-	crb:str = None
+	crb: str = None
 	""" Created before. Default is *None*. """
 
-	cra:str = None
+	cra: str = None
 	""" Created after. Default is *None*. """
 
-	ms:str = None
+	ms: str = None
 	""" Modified since. Default is *None*. """
 
-	us:str = None
+	us: str = None
 	""" Unmodified since. Default is *us*. """
 
-	sts:int = None
+	sts: int = None
 	""" State tag smaller. Default is *None*. """
 	
-	stb:int = None
+	stb: int = None
 	""" State tag bigger. Default is *None*. """
 
-	exb:str = None
+	exb: str = None
 	""" Expire before. Default is *None*. """
 	
-	exa:str = None
+	exa: str = None
 	""" Expire after. Default is *None*. """
 
-	lbq:str = None
+	lbq: str = None
 	""" Labels query. Default is *None*. """	
 
-	sza:int = None
+	sza: int = None
 	""" Size above. Default is *None*. """
 
-	szb:int = None
+	szb: int = None
 	""" Size before. Default is *None*. """
 
-	catr:str = None
+	catr: str = None
 	""" Child attribute. Default is *None*. """
 
-	patr:str = None
+	patr: str = None
 	""" Parent attribute. Dfault is *None*. """
 
-	cty:list = None
+	cty: list = None
 	""" List of content types. Default is *None*. """
 
-	smf:str = None
+	smf: str = None
 	""" Semantic filter. Default is *None*. """
 
-	ty:list = None
+	ty: list = None
 	""" List of resource types. Default is *None*. """
 
-	lbl:list = None
+	lbl: list = None
 	""" List of labels. Default is *None*. """
 
-	gmty:GeometryType = None
+	gmty: GeometryType = None
 	""" geometryType for geo-query. Default is *None*. """
 
-	geom:str = None
+	geom: str = None
 	""" geometry for geo-query. Default is *None*. """
 
-	_geom:list = None
+	_geom: list = None
 	""" Internal attribute to hold a parsed geometry. Default is *None*."""
 
-	gsf:GeoSpatialFunctionType = None
+	gsf: GeoSpatialFunctionType = None
 	""" geoSpatialFunction for geo-query. Default is *None*. """
+
+	cfs: ContentFilterSyntax = None
+	""" contentFilterSyntax for content-query. """
+
+	cfq: str = None
+	""" contentFilterQuery for content-query. Default is *None*. """
 
 
 	aq:str = None	# EXPERIMENTAL
@@ -2553,10 +2798,10 @@ class CSERequest:
 	requestType:RequestType	= RequestType.NOTSET
 	""" The struture is for a request or a response. """
 
-	topElememt: Optional[str] = None
+	topElement: Optional[str] = None
 	""" The top element of the request or response. """
 
-	selectedAttributes:list[str] = field(default_factory = list)
+	selectedAttributes:list[str] = field(default_factory=list)
 	""" Selected attributes that filter the resource attributes in the response. This list refers to the resource attributes, ie. one level below the resource. """
 
 	#
@@ -2581,8 +2826,11 @@ class CSERequest:
 	_outgoing:bool = False
 	""" Whether this is a request sent by the CSE. """
 
+	_targetURL:Optional[str] = None
+	""" The URL of the request, if available. """
+
 	_directURL:Optional[str] = None
-	""" The direct URL of the request. """
+	""" The direct URL of the request. Used by the `RequestManager.determineTargetDetails` method partly as a fallback."""
 
 	_ot:Optional[float] = None
 	""" The timestamp when this request object was created. """
@@ -2733,6 +2981,9 @@ class CSERegistrar:
 	security:CSERegistrarSecurity = field(default_factory=CSERegistrarSecurity)
 	""" Security information for the registrar. """
 
+	supportedReleaseVersions:Optional[list[str]] = None
+	""" The release versions supported by the registrar CSE. """
+
 	registrarCSEURL:Optional[str] = None
 	""" Internal: The registrar CSE URL. This is set after the registration. """
 
@@ -2747,6 +2998,9 @@ class CSERegistrar:
 
 	registrarCSRRN:Optional[str] = None
 	""" The resource name for the remote CSR. """
+
+	registrarSelectedReleaseVersion:Optional[str] = None
+	""" Internal: The selected release version supported by the registrar CSE. """
 
 	localCSRRN:Optional[str] = None
 	""" The resource name for the local CSR. """
@@ -2788,6 +3042,12 @@ class CSERegistrar:
 		else:
 			# self._csrOnRegistrarSRN = f'{self._registrarCSESRN}{RC.cseCsi}' 
 			self.csrOnRegistrarSRN = f'{self.registrarCSESRN}/{self.registrarCSRRN}' 
+
+		# Determine the maximum release version supported by the registrar CSE
+		if self.supportedReleaseVersions:
+			self.registrarSelectedReleaseVersion = max(self.supportedReleaseVersions)
+
+		
 
 	
 	def restart(self) -> None:
@@ -2881,9 +3141,9 @@ class AttributePolicy:
 	""" Long name of the attribute. """
 	namespace:str				= None	# namespace
 	""" Namespace of the attribute. """
-	typeShortname:str   					= None	# namespace:type name
+	typeShortname:str   		= None	# namespace:type name
 	""" Type name of the attribute. """
-	rtypes:List[ResourceTypes]	= None	# Optional list of multiple resourceTypes
+	rtypes:set[ResourceTypes]	= None	# Optional list of multiple resourceTypes
 	""" List of resource types that this attribute is valid for. """
 	ctype:str					= None	# Definition for a complex type attribute
 	""" Definition name for a complex type attribute. """
@@ -2897,14 +3157,20 @@ class AttributePolicy:
 	""" Name of the enum type (if the attribute is of type *enum*). """
 	lTypeName:str				= None	# sub-type of a list as writen in the definition
 	""" Sub-type of a list as writen in the definition. """
-	evalues:dict[int, str]		= None 	# Dict of enum values and interpretations
-	""" Dict of enum values and interpretations. """
+	evalues:dict[int|str, str]	= None 	# Dict of enum values and interpretations
+	""" Dict of enum values and interpretations."""
 	ptype:Type					= None	# Implementation type of the enum values
 	""" Implementation type of the enum values. """
 	lSize:int					= None	# mandatory size of the list
 	""" Mandatory size of a list. """
 	choice:bool					= False	# whether this is a choice attribute
 	""" Whether this attribute is part of a choice. """
+	releases:tuple[str, Optional[str]] = None	#  Tuple of releases that this attribute is valid for
+	""" Tuple of releases that this attribute is valid for. 
+		If this attribute is None, then it is valid for all releases.
+		If only one release is specified, then it is valid from that release onwards.
+		If two releases are specified, then it is valid from the first release until the second release.
+		"""
 
 	# TODO support annnouncedSyncType
 
@@ -2934,8 +3200,10 @@ ResourceAttributePolicyDict:TypeAlias = Dict[Tuple[Union[ResourceTypes, str], st
 FlexContainerAttributes:TypeAlias = Dict[str, Dict[str, AttributePolicy]]
 """ Type definition for a dictionary of attribute policies for a flexContainer. """
 
-FlexContainerSpecializations:TypeAlias = Dict[str, Tuple[str, str]]
-""" Type definition for a dictionary of specializations for a flexContainer. """
+FlexContainerSpecializations:TypeAlias = Dict[str, Tuple[str, str, list[str]]]
+""" Type definition for a dictionary of specializations for a flexContainer. 
+	The tuple contains the containerDefinition, the long name, and the allowed child specializations.
+"""
 
 
 ##############################################################################
@@ -3102,11 +3370,34 @@ class IdentifierScope(ACMEIntEnum):
 	""" Identifier is absolute. """
 
 
+class IDResult(NamedTuple):
+	""" Structure to hold the result of an identifier resolution.
+	"""
+
+	ri: str|None = None
+	""" Resource ID . """
+
+	csi: str = None
+	""" CSE-ID of the target CSE. """
+
+	srn: str = None
+	""" Structured resource name of the target resource. """
+
+	spid: str|None = None
+	""" Service provider ID of the target CSE. """
+
+	dbg: str|None = None
+	""" Debug message in case of an error. """
+
+	scope: IdentifierScope = None
+	""" Scope of the identifier. """
+
+
 Parameters:TypeAlias = Dict[str, str]
 """	Type definition for a dictionary of parameters. """
 JSON:TypeAlias = Dict[str, Any]
 """	Type definition for a JSON type, which is just a dictionary. """
-JSONLIST:TypeAlias = List[JSON]
+JSONLIST:TypeAlias = List[JSON|str|int|float|bool|None]
 """	Type definition for a list of JSON types. """
 ReqResp:TypeAlias = Dict[str, Union[int, str, List[str], JSON]]
 """	Type definition for a dictionary of request/response parameters. """

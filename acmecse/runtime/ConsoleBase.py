@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from typing import Optional, TYPE_CHECKING
+from typing import Optional, cast, TYPE_CHECKING
 import sys
 
 from ..helpers.KeyHandler import FunctionKey, stopLoop, waitForKeypress
@@ -36,6 +36,22 @@ class ConsoleBase:
 		"""
 		L.isInfo and L.log('Console shut down')
 		return True
+
+
+	def handleCommandException(self, key:str) -> None:
+		"""	Handle an exception raised by a console command: turn logging back on, and log
+			the exception with its traceback. The console keeps running.
+
+			This is meant as the *exceptionHandler* of the console's key loop. It must be
+			called while the exception is handled, because it gets the exception from *sys.exc_info()*.
+
+			Args:
+				key: The key of the command that raised the exception.
+		"""
+		L.on()		# The command may have switched logging off with L.off()
+		L.setEnableScreenLogging(True)
+		# The key loop only calls this for an Exception (SystemExit and KeyboardInterrupt are handled separately)
+		L.logErr(f'Error in console command "{key}"', exc=cast(Exception, sys.exc_info()[1]))
 
 
 	def stop(self) -> None:

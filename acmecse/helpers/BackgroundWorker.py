@@ -19,6 +19,12 @@ from threading import Thread, Timer, Event, RLock, Lock, enumerate as threadsEnu
 import logging
 
 
+_sleepTimeResolution = 0.0001
+""" Sleep time resolution for high latency in the background worker. """
+
+_sleepTimeResolution10 = _sleepTimeResolution * 10.0
+""" Sleep time resolution for less high latency in the background worker. """
+
 def _utcTime() -> float:
 	"""	Return the current time's timestamp, but relative to UTC.
 
@@ -204,8 +210,7 @@ class BackgroundWorker(object):
 		if not self.running:
 			return self
 		while self.executing:	# Wait until the worker is finished executing its current turn
-			time.sleep(0.001)
-		BackgroundWorkerPool._unqueueWorker(self)
+			time.sleep(_sleepTimeResolution10)
 		return self
 
 
@@ -222,6 +227,28 @@ class BackgroundWorker(object):
 		self.nextRunTime = _utcTime() if immediately else _utcTime() + self.interval		# timestamp for next interval (interval + time from end of processing)
 		BackgroundWorkerPool._queueWorker(self.nextRunTime, self)
 		return self
+
+
+	def sleep(self, seconds:float) -> None:
+		""" Sleep the worker for a given number of seconds. 
+		
+			This is a blocking call, but the worker can be stopped during the sleep. In that case an InterruptedError is raised.
+
+			Args:
+				seconds: Number of seconds to sleep.
+
+			Raises:
+				InterruptedError: If the worker is stopped during the sleep.
+		"""
+		if not self.running:
+			return
+		while seconds > 0:
+			time.sleep(_sleepTimeResolution10)
+			seconds -= _sleepTimeResolution10
+			if not self.running:
+				if BackgroundWorker._logger:
+					BackgroundWorker._logger(logging.DEBUG, f'Worker "{self.name}" stopped during sleep')
+				raise InterruptedError("Worker stopped during sleep")
 
 
 	def workNow(self) -> BackgroundWorker:
@@ -268,6 +295,11 @@ class BackgroundWorker(object):
 					# call the callback
 					result = self.callback(**self.args)
 					break
+				except InterruptedError as e:
+					if BackgroundWorker._logger:
+						BackgroundWorker._logger(logging.DEBUG, f'Worker "{self.name}" interrupted during sleep in callback {self.callback.__name__}')
+					break
+
 				except Exception as e:
 					if BackgroundWorker._logger:
 						# FIXME remove when really supporting 3.10
@@ -537,16 +569,18 @@ class WorkerEntry(object):
 		'timestamp',
 		'workerID',
 		'workerName',
+		'interval',
 	)
 	"""	Slots for the class. """
 
-	def __init__(self, timestamp:float, workerID:int, workerName:str) -> None:
+	def __init__(self, timestamp:float, workerID:int, workerName:str, interval:float) -> None:
 		"""	Initialize a WorkerEntry.
 		
 			Args:
 				timestamp: Timestamp of the next execution.
 				workerID: ID of the worker.
 				workerName: Name of the worker.
+				interval: Interval for the worker's execution.
 		"""
 		self.timestamp = timestamp
 		""" Timestamp of the next execution. """
@@ -554,6 +588,8 @@ class WorkerEntry(object):
 		""" ID of the worker. """
 		self.workerName = workerName
 		""" Name of the worker. """
+		self.interval = interval
+		""" Interval for the worker's execution. """
 
 
 	def __lt__(self, other:WorkerEntry) -> bool:
@@ -574,7 +610,7 @@ class WorkerEntry(object):
 			Return:
 				A string representation of the WorkerEntry.
 		"""
-		return f'(ts: {self.timestamp} id: {self.workerID} name: {self.workerName})'
+		return f'(ts: {self.timestamp} id: {self.workerID} name: {self.workerName} interval: {self.interval})'
 	
 
 	def __repr__(self) -> str:
@@ -601,6 +637,11 @@ class BackgroundWorkerPool(object):
 	"""	Lock for the *workerQueue*. """
 	timerLock:Lock					 				= Lock()
 	"""	Lock for the *workerTimer*. """
+
+	timerGeneration:int = 0
+	"""	Generation of the timer. Incremented each time the timer is reset. """
+
+
 
 
 	def __new__(cls, *args:str, **kwargs:str) -> BackgroundWorkerPool:
@@ -653,7 +694,7 @@ class BackgroundWorkerPool(object):
 				interval: Interval in seconds to run the worker callback
 				workerCallback: Callback to run as a worker
 				name: Name of the worker
-				startWithDelay: If True then start the worker after a `interval` delay 
+				startWithDelay: If True then start the worker after a *interval* delay
 				maxCount: Maximum number runs
 				dispose: If True then dispose the worker after finish.
 				runOnTime: If True then the worker is always run *at* the interval, otherwise the interval starts *after* the worker execution.
@@ -815,7 +856,7 @@ class BackgroundWorkerPool(object):
 		while Job.pausedJobs:
 			Job.pausedJobs[0].stop()	# will remove itself
 		while any( [ isinstance(each, Job) for each in threadsEnumerate() ] ):
-			time.sleep(0.00001)
+			time.sleep(_sleepTimeResolution)
 
 
 	#
@@ -844,7 +885,7 @@ class BackgroundWorkerPool(object):
 		# top = cls.workerQueue[0] if cls.workerQueue else None
 		with cls.queueLock:
 			cls._stopTimer()
-			heapq.heappush(cls.workerQueue, WorkerEntry(ts, worker.id, worker.name))
+			heapq.heappush(cls.workerQueue, WorkerEntry(ts, worker.id, worker.name, worker.interval))
 			cls._startTimer()
 
 
@@ -871,11 +912,16 @@ class BackgroundWorkerPool(object):
 		"""
 		if not sys.is_finalizing() and cls.workerQueue:
 			with cls.timerLock:
-				if cls.workerTimer is not None:	# don't start another timer!
-					return
+				# Always cancel an existing timer first - never leak one
+				if cls.workerTimer is not None:
+					cls.workerTimer.cancel()
+					# cls.workerTimer = None
+				cls.timerGeneration += 1
+  
 				try:
-					cls.workerTimer = Timer(cls.workerQueue[0].timestamp - _utcTime(), cls._execQueue)
-					cls.workerTimer.setDaemon(True)	# Make the Timer thread a daemon of the main thread
+					# print(f'{cls.workerQueue[0].workerID} Scheduling timer in {t:.6f}s, queue {cls.workerQueue}, now={_utcTime():.6f}')
+					cls.workerTimer = Timer(interval=max(0.0, cls.workerQueue[0].timestamp - _utcTime()), function=lambda: cls._execQueue(cls.timerGeneration))
+					cls.workerTimer.daemon = True	# Make the Timer thread a daemon of the main thread
 					cls.workerTimer.start()
 				except RuntimeError:
 					# not allowed to start a new thread when the interpreter is shutting down.
@@ -895,14 +941,24 @@ class BackgroundWorkerPool(object):
 
 
 	@classmethod
-	def _execQueue(cls) -> None:
-		"""	Execute the actual BackgroundWorker's callback in a thread.
+	def _execQueue(cls, gen:int) -> None:
+		"""	Execute the next worker in the queue.
+
+			Args:
+				gen: Generation of the timer. 
+					If it is not the same as the current generation then the timer is stale and we ignore it.
 		"""
 		with cls.queueLock:
+			# Test whether the timer generation is still the same as when the timer was started.
+			# If not, then the timer is stale and we ignore it.
+			# Don't worry about a canceled task, it will be picked up by the next timer.
+			if gen != cls.timerGeneration:
+				return
 			cls._stopTimer()
-			if cls.workerQueue:
+			if cls.workerQueue and cls.workerQueue[0].timestamp <= _utcTime():
+			# if cls.workerQueue:
 				w = heapq.heappop(cls.workerQueue)
 				if worker := cls.backgroundWorkers.get(w.workerID):
 					cls.runJob(worker._work, w.workerName)
-			cls._startTimer()	# start timer again
+			cls._startTimer()
 

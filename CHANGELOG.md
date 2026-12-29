@@ -8,6 +8,86 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Calendar Versioning](https://calver.org).
 
 
+## [2026.12] - 2026-12-29
+
+### Added
+- [CSE] Added support for the notification's *subscribedTo* attribute.
+- [CSE] Added timeout support for plugin methods. The timeout can be configured globally in the configuration file or set individually for each plugin method via the plugin decorators.
+- [CSE] Added first support for intercepting requests and responses in the CSE. This allows to hook into the CSE's request processing and to modify requests and responses before they are processed by the CSE or sent to a target. This is an ESTIMED project contribution.
+- [CSE] Moved common pre-processing logic to an interceptor plugin.
+- [CSE] Moved request recording to an interceptor plugin.
+- [CSE] Added support for the &lt;container> *maxByteSizePerInstance* (mbis) attribute.
+- [CSE] Added support for the JSON-path content filter query in discovery requests. This allows to filter &lt;CIN> resources based on their content attribute.
+- [CSE] Added initial support for validating attributes based on the release version indicator (rvi) in requests. This allows to validate whether an attribute is allowed for a specific release version of the oneM2M standard.
+- [CSE] Added support for Trigger Requests and a TriggerManager that handles requests through plugins. A default TriggerRequestHandler plugin is provided that supports testing the trigger request functionality. This is an ESTIMED project contribution.
+- [CSE] Added validation of *m2m:externalID* types, e.g. for M2M-EXT-ID attributes.
+- [CSE] Added support for the *m2m:triggerRecipientID* types, e.g. for triggerRecipientID attributes.
+- [CSE] Added first support for Dynamic Authorization and the &lt;DAC> resource. This is not yet fully implemented.
+- [CSE] Added support for importing resource type policies from the user-provided *init* directory. If a resource type definition in the user-provided *init* directory uses the same resource type name as one already defined in the primary *init* directory, the user-provided definition replaces the existing one.
+- [CSE] Added support for outgoing HTTP connection pooling, including configuration of the number of distinct peer hosts and the maximum number of connections per host. This reduces the overhead of repeatedly establishing connections to the same peers.
+- [CSE] Added update of some attributes of the &lt;CSEBase> resource after startup or reset to reflect any configuration changes. Thanks to SeungMyeong Jeong for the idea.
+- [CSE] Added and much improved support for release version indicator (rvi) based attribute validation, including recursive removal of invalid attributes from sent requests and responses. This is an ESTIMED project contribution.
+- [CSE] Added validation for point-of-access (poa) attributes to ensure it contains a valid POA URL.
+- [CSE] Added the *backupFailed* event, which is raised when a backup of the database or of the configuration file fails, so that plugins can react, e.g. by sending a notification.
+- [DATABASE] Much improved handling of database backups and backup generations, including support for periodic backups and removal of old backups. This is an ESTIMED project contribution.
+- [DATABASE] Added the configuration settings [database] *backupCount* and *backupInterval*. This is an ESTIMED project contribution.
+- [DATABASE] Improved support for atomic *TinyDB* database file writes. This is an ESTIMED project contribution.
+- [DATABASE] Database files that could not be written, e.g. because the disk is full, are kept in memory and the write is retried periodically. This is an ESTIMED project contribution.
+- [MGMT] Added reloading of HTTP and WebSocket authentication credentials to the management API.
+- [MGMT] Added support for retrieving basic and auth token information via the management API.
+- [MGMT] Added return of attribute, resource type, and flexcontainer policies to the management API.
+- [MGMT] Added support for setting HTTP and WS credentials (basic and auth token) via the management API.
+- [MGMT] Added specific support for username / token authentication for management and structure endpoints.
+- [MGMT] Added support for updating the configuration file via the management interface, with automatic backups and fallback to the last working configuration. Backups can be listed, retrieved, and restored via the management interface. This is an ESTIMED project contribution.
+- [MGMT] Added support for retrieving storage usage information via the management API.
+- [CONSOLE] Added support for displaying plugin informations in the console output.
+- [CONSOLE] Added support to display access information for individual resources in the console output.
+- [TUI] Updated the TUI to display plugin informations in a status sub-tab.
+- [TUI] Added sub-tab for displaying access information for individual resources in the TUI.
+- [TESTS] Added printing of the current resource tree to verbose output of requests.
+- [TESTS] Added hurl request files for simple (performance) testing.
+- [TESTS] Added support for wildcards in test case names for the `--run-tests` command line argument. This allows to run all test cases that match a certain pattern.
+- [MISC] Added a startup guard for the CSE to force a shutdown if the CSE does not start within a certain time. 
+- [MISC] Added a helper module to send push notifications via the Pushover service.
+- [MISC] Implemented a first version of a Dynamic Authorization Service (DAS) server, including basic handling of dynamic authorization requests and responses. This needs further development to fully support all required functionality. It lives in the *tools/DAS Server* directory.
+
+### Experimental
+- [CSE] Added support for the [storage] ManagementObject specialization. This implementation is preliminary and may change depending on the final definition of the storage ManagementObject specialization in TS-0001 and TS-0004.
+- [CSE] Added *M2M-Ext-ID* and *Trigger-Recipient-ID* attributes to the &lt;CSEBase> resource. The reason to add these attributes is to have a place for these values because they are needed when creating a &lt;remoteCSE> resource. 
+- [CSE] Added experimental support to allow the &lt;CNT> and &lt;LCP> resource types under &lt;NOD> resources. This is an ESTIMED project contribution.
+
+### Changed
+- [CSE] Fixed wrong file names for TinyDB database files. This was introduced in the last release. THIS IS A BREAKING CHANGE. Old database files must be renamed to the correct format which is `<db>-<SP-ID>-<CSE-ID>.json`. 
+- [CSE] The onboarding process now gives every CSE access for registering to a CSE. The value for the [cse.registration].allowedCSROriginators setting is now `/*`.
+- [CSE] Refactored the security access checking mechanism to use the new `checkAccess` method that simplifies checks by using exceptions instead of manual conditionals.
+- [CSE] Updated &lt;SUB> CREATE and UPDATE procedures to validate the *enableEventNotificationOriginator* attribute correctly.
+- [DATABASE] Database backups are now stored in sub-directories of the backup directory, named by the UTC time of the backup. This is an ESTIMED project contribution.
+- [MGMT] Management commands that change the CSE's state must now be sent as POST requests: *reset*, *restart*, *shutdown*, *loglevel/&lt;level>*, *requests/enable*, *requests/disable*, *registrations/refresh*, and *creds/reload*. GET requests are now only used to retrieve information. THIS IS A BREAKING CHANGE.
+- [MISC] Python 3.12 is now the minimum required version to run the CSE, because some libraries no longer provide security fixes for Python 3.11. The Docker image now uses Python 3.13.
+
+### Fixed
+- [CSE] Fixed &lt;ACP> *accessControlOriginators* wildcard matching to follow TS-0003's rules: a "*" no longer matches across a "/", and matching is now aware of absolute, SP-relative, and CSE-relative addressing. Added validation to reject a "*" that is not the last character of a segment. Added test cases for this.
+- [CSE] Fixed the access check for inherited ACPs, which did not pass the request and the target resource to the parent's check.
+- [CSE] Fixed validation of the *resourceName*, *resourceID*, and *parentID* attributes to reject invalid characters.
+- [CSE] Fixed AE-ID recognition to allow "/Sabc" as a valid AE-ID, but not "/Cabc". 
+- [CSE] Fixed missing RETRIEVE permission check when creating a &lt;subscription> resource. Added a test case for this.   
+- [CSE] Improved validation of MgmtObj resources (missing or wrong mgd, or wrong resource type).
+- [CSE] Fixed a rare race conditions when running jobs with a background worker, which could lead to an unpredictable premature running of a job before its time.
+- [CSE] Improved detection of invalid HTTP Content-Type and Accept headers. Now returning an appropriate error response. Thanks to Yann Garcia for reporting this issue.
+- [CSE] Fixed a potential crash of an IN-CSE instance when a child CSE is unregistering.
+- [CSE] Fixed potential crash when using interpolation variables in the configuration file that target undefined or missing options. Thanks to Likhith Kanigolla for reporting this issue.
+- [CSE] Corrected the wrong string enum format for the *contentSerialization* attribute in the &lt;CSEBase> and &lt;remoteCSE> resources. Improved validation and handling of this attribute throughout the CSE. Thanks to Likhith Kanigolla for reporting this issue.
+- [CSE] Fixed the validation of the year in schedule (cron) patterns to accept any year.
+- [CSE] Fixed wrongly assigned *writeDelay* configuration setting.
+- [CSE] Fixed that the CSE was not shut down properly, and the database not closed, when it was stopped during startup, during a reset, or after a startup error. A SIGTERM during a reset could leave a database from which the CSE could not start anymore.
+- [CSE] The *actw* attribute is now correctly validated.
+- [DATABASE] Fixed several issues in the buffered TinyDB storage: a change right after opening a database, or during a write, could be written late, and closing a database used a busy wait. This is an ESTIMED project contribution.
+- [MGMT] Fixed that JSON payloads for adding and updating credentials via the management API were rejected as invalid when sent without a JSON Content-Type header (e.g. with *curl -d*).
+- [MGMT] Fixed that the management API's *status* command returned an error while the CSE was still starting. The *startTime* and *uptime* values are now empty until the CSE is running.
+- [WEB] Fixed wrong handling of the http root path in the web UI and especially in the REST UI. Thanks to Yann Garcia for reporting this issue.
+- [MISC] Improved handling of console command exceptions and better SIGTERM signal handling to ensure graceful shutdown of the CSE. This is an ESTIMED project contribution.
+
+
 ## [2026.05.3] - 2026-10-12
 
 ### Fixed
@@ -38,7 +118,7 @@ and this project adheres to [Calendar Versioning](https://calver.org).
 - [CSE] Increased performance when registering a large number of &lt;AE> resources by adding a database table for registered originators.
 - [CSE] Added validation of received response, e.g. in transfer rerequests. 
 - [CSE] Added a minimal console with only a few basic commands. This can be used when the CSE is running in headless mode or where access to the console is not possible.
-- [CSE] Added support for new *spi* and *ici* attributes in &lt;CSEBsae> and &lt;remoteCSE> resources. Both attributes are updated automatically in registree CSEs throughout a oneM2M deployment tree. This is an ESTIMED project contribution.
+- [CSE] Added support for new *spi* and *ici* attributes in &lt;CSEBase> and &lt;remoteCSE> resources. Both attributes are updated automatically in registree CSEs throughout a oneM2M deployment tree. This is an ESTIMED project contribution.
 - [CSE] Added support for decorating event handlers.
 - [CSE] Added support for Python code plugins to extend the CSE's functionality. This is an ESTIMED project contribution.
 - [WEB] Added support for external root path for the web UI. This allows to run the web UI behind a reverse proxy under a specific path or a Kubernetes ingress path. Thanks to Mudassar Khan (xFlow) for the idea. This is an ESTIMED project contribution.
@@ -587,7 +667,7 @@ Thanks to KyeongHo!
 - [CONSOLE] Added the possibility to toggle through the display modes with "^T" when displaying the resource tree continuously.
 - [CONSOLE] Real-time update for the continuous tree (when creating, deleting, updating resources).
 - [CONSOLE] Added [cse.console].confirmQuit configuration option. It is switched off by default.
-- [DATABASE] Added validation of data base fil∑es during start-up.
+- [DATABASE] Added validation of data base files during start-up.
 - [DATABASE] Added backup of data base files during start-up.
 
 ### Changed
@@ -618,6 +698,7 @@ Thanks to KyeongHo!
 
 ### Fixed
 - [CSE] When the CSE is reset then the statistics are now reset as well.
+- [CSE] Fixed access control for resources referencing an &lt;ACP> hosted on a remote CSE: the `acpi` reference was being collapsed to a bare, locally-meaningless resource ID on creation, and *accessControlOriginators* wildcard entries in CSE-relative form were evaluated against the wrong CSE's identity. Added test cases for this.
 - [WEB] Error/debug messages are now always shown.
 
 

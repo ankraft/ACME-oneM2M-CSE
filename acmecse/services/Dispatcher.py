@@ -22,23 +22,23 @@ from copy import deepcopy
 from ..helpers import TextTools
 from ..etc.Constants import Constants
 from ..etc.Types import FilterCriteria, FilterUsage, CSERequest, ResourceTypes, Operation
-from ..etc.Types import FilterOperation, DesiredIdentifierResultType, Permission, ResultContentType
+from ..etc.Types import FilterOperation, ContentFilterSyntax, DesiredIdentifierResultType, Permission, ResultContentType
 from ..etc.Types import Result, JSON
 from ..etc.ResponseStatusCodes import ResponseStatusCode, ResponseException, exceptionFromRSC
 from ..etc.ResponseStatusCodes import ORIGINATOR_HAS_NO_PRIVILEGE, NOT_FOUND, BAD_REQUEST
-from ..etc.ResponseStatusCodes import REQUEST_TIMEOUT, OPERATION_NOT_ALLOWED, TARGET_NOT_SUBSCRIBABLE, INVALID_CHILD_RESOURCE_TYPE
+from ..etc.ResponseStatusCodes import OPERATION_NOT_ALLOWED, TARGET_NOT_SUBSCRIBABLE, INVALID_CHILD_RESOURCE_TYPE
 from ..etc.ResponseStatusCodes import INTERNAL_SERVER_ERROR, SECURITY_ASSOCIATION_REQUIRED, CONFLICT
-from ..etc.ResponseStatusCodes import TARGET_NOT_REACHABLE, NOT_IMPLEMENTED
+from ..etc.ResponseStatusCodes import NOT_IMPLEMENTED
 from ..etc.ACMEUtils import riFromID, srnFromHybrid, riFromStructuredPath, structuredPathFromRI
 from ..etc.JSONUtils import resourceModifiedAttributes
 from ..etc.IDUtils import localResourceID, isSPRelative, isAbsolute, uniqueRI, noNamespace, csiFromSPRelative, toSPRelative, isStructured
 from ..helpers.TextTools import findXPath
 from ..helpers.Singleton import Singleton
-from ..etc.DateUtils import waitFor, timeUntilTimestamp, timeUntilAbsRelTimestamp, getResourceDate
-from ..etc.DateUtils import cronMatchesTimestamp
+from ..helpers.JsonpathFilterQuery import FilterExpression, parseFilterQuery, evaluateFilterExpression, FilterQuerySyntaxError
+from ..etc.DateUtils import getResourceDate
 from ..etc.Constants import RuntimeConstants as RC
 from ..runtime.Configuration import Configuration
-from ..runtime.EventManager import EventManager, EventData, eventManager
+from ..runtime.EventManager import EventData, eventManager
 from ..runtime.Logging import Logging as L
 from ..runtime.PluginSupport import requires
 from ..resources.Resource import Resource
@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 	from ..plugins.services.LocationManager import LocationManager
 	from ..plugins.services.RemoteCSEManager import RemoteCSEManager
 	from ..plugins.services.SemanticManager import SemanticManager
-	from ..plugins.services.TimeManager import TimeManager
+	from ..runtime.InterceptorManager import InterceptorManager
 	from ..runtime.Factory import Factory
 	from ..runtime.ScriptManager import ScriptManager
 	from ..runtime.Storage import Storage
@@ -63,23 +63,26 @@ if TYPE_CHECKING:
 
 # TODO NOTIFY optimize local resource notifications
 # TODO handle config update
-@requires(locationManager='acmecse.plugins.services.LocationManager', required=False)
-@requires(semanticManager='acmecse.plugins.services.SemanticManager', required=False)
-@requires(timeManager='acmecse.plugins.services.TimeManager', required=False)
-@requires(remoteCSEManager='acmecse.plugins.services.RemoteCSEManager', required=False)
-@requires(registrationManager='acmecse.services.RegistrationManager')
-@requires(storage='acmecse.runtime.Storage')
 @requires(factory='acmecse.runtime.Factory')
-@requires(security='acmecse.services.SecurityManager')
+@requires(interceptorManager='acmecse.runtime.InterceptorManager')
+@requires(locationManager='acmecse.plugins.services.LocationManager', required=False)
+@requires(registrationManager='acmecse.services.RegistrationManager')
+@requires(remoteCSEManager='acmecse.plugins.services.RemoteCSEManager', required=False)
 @requires(requestManager='acmecse.services.RequestManager')
-@requires(validator='acmecse.services.Validator')
 @requires(scriptManager='acmecse.runtime.ScriptManager')
+@requires(security='acmecse.services.SecurityManager')
+@requires(semanticManager='acmecse.plugins.services.SemanticManager', required=False)
+@requires(storage='acmecse.runtime.Storage')
+@requires(validator='acmecse.services.Validator')
 class Dispatcher(metaclass=Singleton):
 	""" Dispatcher class. Handles all requests and dispatches them to the
 		appropriate handlers. This includes requests for resources, requests
 		for resource creation, and requests for resource deletion.
 	"""
 
+	interceptorManager: InterceptorManager = None
+	""" Injected InterceptorManager instance. """
+	
 	registrationManager: RegistrationManager = None
 	""" Injected RegistrationManager instance. """
 
@@ -106,9 +109,6 @@ class Dispatcher(metaclass=Singleton):
 
 	semanticManager: Optional[SemanticManager] = None	# type: ignore
 	""" Injected SemanticManager instance. """
-	
-	timeManager: Optional[TimeManager] = None		# type: ignore
-	""" Injected TimeManager instance. """
 	
 	remoteCSEManager: Optional[RemoteCSEManager] = None	# type: ignore
 	""" Injected RemoteCSEManager instance. """
@@ -173,10 +173,12 @@ class Dispatcher(metaclass=Singleton):
 		if localResourceID(request.id) is None and localResourceID(request.srn) is None:  # type: ignore[reportArgumentType]
 			return self.requestManager.handleTransitRetrieveRequest(request)
 
+		# Check for hybrid ID
 		srn, id = self._checkHybridID(request, id) 	# type: ignore[reportArgumentType] # overwrite id if another is given
 
 
 		# Check attributeList in Content
+		# TODO Move to intterceptor?
 
 		if request.pc is not None:
 			L.isDebug and L.logDebug(f'Found Content for RETRIEVE: {request.pc}')
@@ -184,12 +186,10 @@ class Dispatcher(metaclass=Singleton):
 				raise BAD_REQUEST(L.logWarn(f'Only "m2m:atrl" is allowed in Content for RETRIEVE.'))
 			self.validator.validateAttribute('atrl', attributeList)
 			request._attributeList = attributeList
-		
-		# Handle operation execution time , and check CSE schedule and request expiration
-		self.handleOperationExecutionTime(request)
-		self._checkActiveCSESchedule()
-		self.checkRequestExpiration(request)
-		self.checkResultExpiration(request)
+
+		# Call request pre-processing interceptors
+		self.interceptorManager.interceptRequestPreProcessing(request)
+
 
 		#
 		#	Handle virtual resources
@@ -224,8 +224,10 @@ class Dispatcher(metaclass=Singleton):
 
 
 				res = laOlResource.handleRetrieveRequest(request=request, originator=originator)
-				if not self.security.hasAccess(originator, cast(Resource, res.resource), Permission.RETRIEVE, request=request, resultResource=cast(Resource, res.resource)):
-					raise ORIGINATOR_HAS_NO_PRIVILEGE(f'originator has no permission for {Permission.RETRIEVE}')
+				
+				# Check access permissions for the originator on the retrieved resource
+				# Might throw an ORIGINATOR_HAS_NO_PRIVILEGE exception
+				self.security.checkAccess(originator, cast(Resource, res.resource), Permission.RETRIEVE, request=request, resultResource=cast(Resource, res.resource))
 				return res
 
 		# Handle notificationTargetSelfReference RETRIEVE
@@ -273,8 +275,9 @@ class Dispatcher(metaclass=Singleton):
 
 					resource = self.retrieveResource(id, originator, request)
 
-					if not self.security.hasAccess(originator, resource, permission, request=request, resultResource=resource):
-						raise ORIGINATOR_HAS_NO_PRIVILEGE(L.logDebug(f'originator: {originator} has no {permission} privileges for resource: {resource.ri}'))
+					# Check access permissions for the originator on the retrieved resource
+					# Might throw an ORIGINATOR_HAS_NO_PRIVILEGE exception
+					self.security.checkAccess(originator, resource, permission, request=request, resultResource=resource)
 
 					match rcn:
 						case ResultContentType.attributes:
@@ -331,7 +334,7 @@ class Dispatcher(metaclass=Singleton):
 		#
 		#	Discovery request
 		#
-		resources = self.discoverResources(id, originator, request.fc, permission = permission)
+		resources = self.discoverResources(id, originator, request.fc, permission=permission)
 
 		# check and filter by ACP. After this allowedResources only contains the resources that are allowed
 		allowedResources = []
@@ -496,7 +499,7 @@ class Dispatcher(metaclass=Singleton):
 		if not filterCriteria:
 			filterCriteria = FilterCriteria()
 
-		# Apply defaults. This is not done in the FilterCriteria class bc there we only store he provided values
+		# Apply defaults. This is not done in the FilterCriteria class bc there we only store the provided values
 		lvl:int = filterCriteria.lvl if filterCriteria.lvl is not None else sys.maxsize
 		fo:FilterOperation = filterCriteria.fo if filterCriteria.fo is not None else FilterOperation.AND
 		ofst:int = filterCriteria.ofst if filterCriteria.ofst is not None else 1
@@ -514,15 +517,25 @@ class Dispatcher(metaclass=Singleton):
 			  (len(_v)-1 if (_v := criteriaAttributes.get('lbl')) is not None else 0) 		# -1 : compensate for len(conditions) in line 1 
 			)
 
+		# Optimization: If there is a contentFilterQuery, then we compile it only once
+		cfq:FilterExpression = None
+		if filterCriteria.cfq:
+			if filterCriteria.cfs is None or filterCriteria.cfs == ContentFilterSyntax.JSON_PATH_SYNTAX:
+				try:
+					cfq = parseFilterQuery(filterCriteria.cfq)
+				except FilterQuerySyntaxError as e:
+					raise BAD_REQUEST(L.logDebug(f'Invalid content filter query: {e}'))
+
 		# Discover the resources
 		discoveredResources = self._discoverResources(rootResource, 
 													  originator, 
-													  level = lvl, 
-													  fo = fo, 
-													  allLen = allLen, 
-													  dcrs = dcrs, 
-													  filterCriteria = filterCriteria,
-													  permission = permission)
+													  level=lvl, 
+													  fo=fo, 
+													  allLen=allLen, 
+													  dcrs=dcrs,
+													  filterCriteria=filterCriteria,
+													  cfq=cfq,
+													  permission=permission)
 
 		# NOTE: this list contains all results in the order they could be found while
 		#		walking the resource tree.
@@ -550,6 +563,7 @@ class Dispatcher(metaclass=Singleton):
 								 allLen:int, 
 								 dcrs:Optional[list[Resource]] = None, 
 								 filterCriteria:Optional[FilterCriteria] = None,
+								 cfq:Optional[FilterExpression] = None,
 								 permission:Optional[Permission] = Permission.DISCOVERY) -> list[Resource]:
 		"""	Discover resources recursively. This is a helper function for discoverResources().
 
@@ -561,6 +575,7 @@ class Dispatcher(metaclass=Singleton):
 				allLen: The length of all filter criteria.
 				dcrs: The direct child resources of the root resource.
 				filterCriteria: The filter criteria.
+				cfq: The compiled content filter query.
 				permission: The permission to use.
 
 			Return:
@@ -588,7 +603,8 @@ class Dispatcher(metaclass=Singleton):
 			if self._matchResource(resource, 
 								   fo, 
 								   allLen, 
-								   filterCriteria) and self.security.hasAccess(originator, resource, permission, resultResource = resource):
+								   filterCriteria,
+								   cfq) and self.security.hasAccess(originator, resource, permission, resultResource=resource):
 				discoveredResources.append(resource)
 
 			# Iterate recursively over all (not only the filtered!) direct child resources
@@ -597,13 +613,19 @@ class Dispatcher(metaclass=Singleton):
 															   level-1, 
 															   fo, 
 															   allLen, 
-															   filterCriteria = filterCriteria,
-															   permission = permission))
+															   filterCriteria=filterCriteria,
+															   cfq=cfq,
+															   permission=permission))
 
 		return discoveredResources
 
 
-	def _matchResource(self, r:Resource, fo:int, allLen:int, filterCriteria:FilterCriteria) -> bool:	
+	def _matchResource(self, 
+					   r: Resource, 
+					   fo: int, 
+					   allLen: int, 
+					   filterCriteria: FilterCriteria, 
+					   cfq: Optional[FilterExpression] = None) -> bool:
 		""" Match a filter to a resource. """
 
 		# TODO: Implement a couple of optimizations. Can we determine earlier that a match will fail?
@@ -664,6 +686,13 @@ class Dispatcher(metaclass=Singleton):
 			if ty in [ ResourceTypes.CIN ]:	# special handling for CIN
 				if filterCriteria.cty:
 					found += len(filterCriteria.cty) if r.cnf in filterCriteria.cty else 0
+
+			# ContentQuery 
+			if ty in [ ResourceTypes.CIN ]:	# TODO support TSI as well?
+				if cfq:
+					match filterCriteria.cfs:
+						case ContentFilterSyntax.JSON_PATH_SYNTAX | None if r.cnf and r.cnf.lower().startswith('application/json'):
+							found += 1 if evaluateFilterExpression(cfq, r.con) else 0
 
 		# TODO childLabels
 		# TODO parentLabels
@@ -740,11 +769,9 @@ class Dispatcher(metaclass=Singleton):
 			# 	return Result.errorResult(rsc = RC.notFound, dbg = L.logDebug('resource not found'))
 			raise NOT_FOUND(L.logDebug('resource not found'))
 
-		# Handle operation execution time, and check CSE schedule and request expiration
-		self.handleOperationExecutionTime(request)
-		self._checkActiveCSESchedule()
-		self.checkRequestExpiration(request)
-		self.checkResultExpiration(request)
+		# Call request pre-processing interceptors
+		self.interceptorManager.interceptRequestPreProcessing(request)
+
 
 		#
 		# 	Handle virtual resources
@@ -763,11 +790,15 @@ class Dispatcher(metaclass=Singleton):
 		L.isDebug and L.logDebug(f'Get parent resource and check permissions: {id}')
 		parentResource = self.retrieveResource(id, request=request)
 
-		if not self.security.hasAccess(originator, parentResource, Permission.CREATE, ty=request.ty, parentResource = parentResource, request=request):
-			if request.ty == ResourceTypes.AE:
-				raise SECURITY_ASSOCIATION_REQUIRED('security association required')
-			else:
-				raise ORIGINATOR_HAS_NO_PRIVILEGE(L.logDebug(f'originator: {originator} has no CREATE privileges for resource: {parentResource.ri}'))
+
+		# Check access permissions for the originator on the parent resource
+		# Might throw a SECURITY_ASSOCIATION_REQUIRED or ORIGINATOR_HAS_NO_PRIVILEGE exception
+		if request.ty == ResourceTypes.AE:
+			exceptionType, message = SECURITY_ASSOCIATION_REQUIRED, 'security association required'
+		else:
+			exceptionType, message = None, None
+		self.security.checkAccess(originator, parentResource, Permission.CREATE, ty=request.ty, parentResource=parentResource, request=request,
+								  exceptionType=exceptionType, message=message)
 
 		# Check for virtual resource
 		if parentResource.isVirtual():
@@ -801,7 +832,7 @@ class Dispatcher(metaclass=Singleton):
 
 		# Create the resource. If this fails we de-register everything
 		try:
-			_resource = self.createLocalResource(newResource, parentResource, originator, rvi=request.rvi)
+			_resource = self.createLocalResource(newResource, parentResource, originator, request)
 		except ResponseException as e:
 			self.registrationManager.checkResourceDeletion(newResource) # deregister resource. Ignore result, we take this from the creation
 			raise e
@@ -918,8 +949,10 @@ class Dispatcher(metaclass=Singleton):
 				self.registrationManager.checkResourceCreation(resource, originator)
 
 			# Check Permission
-			if not trustedSource and not self.security.hasAccess(originator, parentResource, Permission.CREATE, ty=ty, parentResource=parentResource, resultResource=resource):
-				raise ORIGINATOR_HAS_NO_PRIVILEGE(L.logDebug(f'originator: {originator} has no CREATE privileges for resource: {parentResource.ri}'))
+			if not trustedSource:
+				# Check access permissions for the originator on the retrieved resource
+				# Might throw an ORIGINATOR_HAS_NO_PRIVILEGE exception
+				self.security.checkAccess(originator, parentResource, Permission.CREATE, ty=ty, parentResource=parentResource, resultResource=resource)
 
 			# Create it locally
 			createdResource = self.createLocalResource(resource, parentResource, originator=originator)
@@ -956,15 +989,15 @@ class Dispatcher(metaclass=Singleton):
 	def createLocalResource(self,
 							resource: Resource,
 							parentResource: Resource,
-							originator: Optional[str]=None,
-							rvi: Optional[str]=None) -> Resource:
+							originator: Optional[str] = None,
+							request: Optional[CSERequest] = None) -> Resource:
 		"""	Create a resource locally.
 
 			Args:
 				resource: The resource to create.
 				parentResource: The parent resource.
 				originator: The originator of the request.
-				rvi: The release version identifier. This is only be present in a real CREATE request.
+				request: The request object. This is only be present in a real CREATE request.
 
 			Return:
 				The created resource.
@@ -996,14 +1029,14 @@ class Dispatcher(metaclass=Singleton):
 		resource.dbCreate(overwrite = False)
 		
 		# Set release version to the resource, if available, ie. passed in a CREATE request.
-		if rvi:
-			resource.setRVI(rvi)
+		if request:
+			resource.setRVI(request.rvi)
 
 		# Activate the resource
 		# This is done *after* writing it to the DB, because in activate the resource might create or access other
 		# resources that will try to read the resource from the DB.
 		try:
-			resource.activate(parentResource, originator) 	# activate the new resource
+			resource.activate(parentResource, originator, request) 	# activate the new resourcee
 		except:
 			resource.dbDelete()
 			raise
@@ -1064,6 +1097,10 @@ class Dispatcher(metaclass=Singleton):
 
 		fopsrn, id = self._checkHybridID(request, id) # overwrite id if another is given
 
+		# Call request pre-processing interceptors
+		self.interceptorManager.interceptRequestPreProcessing(request)
+
+
 		# Unknown resource ?
 		if not id and not fopsrn:
 			raise NOT_FOUND(L.logDebug('resource not found'))
@@ -1071,12 +1108,6 @@ class Dispatcher(metaclass=Singleton):
 		# Check for wrong rcn before doing anything else
 		if request.rcn not in [ None, ResultContentType.attributes, ResultContentType.modifiedAttributes, ResultContentType.nothing ]:
 			raise BAD_REQUEST('wrong rcn for UPDATE')
-
-		# Handle operation execution time , and check CSE schedule and request expiration
-		self.handleOperationExecutionTime(request)
-		self._checkActiveCSESchedule()
-		self.checkRequestExpiration(request)
-		self.checkResultExpiration(request)
 
 		# handle fanout point requests
 		if (fanoutPointResource := self._getFanoutPointResource(fopsrn)) and fanoutPointResource.ty == ResourceTypes.GRP_FOPT:
@@ -1102,8 +1133,9 @@ class Dispatcher(metaclass=Singleton):
 		#	Permission check
 		#	If this is an 'acpi' update?
 		if not self.security.checkAcpiUpdatePermission(request, resource, originator):	#  == False indicates that this is NOT an ACPI update. In this case we need a normal permission check
-			if not self.security.hasAccess(originator, resource, Permission.UPDATE, request=request, resultResource=resource):
-				raise ORIGINATOR_HAS_NO_PRIVILEGE(L.logDebug(f'originator: {originator} has no UPDATE privileges for resource: {resource.ri}'))
+			# Check access permissions for the originator on the retrieved resource
+			# Might throw an ORIGINATOR_HAS_NO_PRIVILEGE exception
+			self.security.checkAccess(originator, resource, Permission.UPDATE, request=request, resultResource=resource)
 
 
 		# Check for virtual resource
@@ -1111,7 +1143,10 @@ class Dispatcher(metaclass=Singleton):
 			return resource.handleUpdateRequest(request, id, originator)	# type: ignore[no-any-return]
 
 		dictOrg = deepcopy(resource.dict)	# Save for later
-		resource = self.updateLocalResource(resource, deepcopy(request.pc), originator = originator)
+		resource = self.updateLocalResource(resource, 
+									  		deepcopy(request.pc), 
+											originator=originator, 
+											request=request)
 
 		# Check resource update with registration
 		# 	registration.checkResourceUpdate(resource, deepcopy(request.pc))
@@ -1148,7 +1183,8 @@ class Dispatcher(metaclass=Singleton):
 	def updateLocalResource(self, resource: Resource, 
 								  dct: Optional[JSON] = None, 
 								  doUpdateCheck: Optional[bool] = True, 
-								  originator: Optional[str] = None) -> Resource:
+								  originator: Optional[str] = None,
+								  request: Optional[CSERequest] = None) -> Resource:
 		"""	Update a resource in the CSE. Call update() and updated() callbacks on the resource.
 		
 			Args:
@@ -1156,6 +1192,7 @@ class Dispatcher(metaclass=Singleton):
 				dct: JSON dictionary with the updated attributes.
 				doUpdateCheck: Enable/disable a call to update().
 				originator: The request's originator.
+				request: The CSERequest object. This is only be present in a real UPDATE request.
 
 			Return:
 				Updated resource.
@@ -1163,7 +1200,7 @@ class Dispatcher(metaclass=Singleton):
 		L.isDebug and L.logDebug(f'Updating resource ri: {resource.ri}, type: {resource.ty}')
 		if doUpdateCheck:
 			resource.willBeUpdated(dct, originator)
-			resource.update(dct, originator) # TODO TRY
+			resource.update(dct, originator, request=request)
 		else:
 			L.isDebug and L.logDebug('No check, skipping resource update')
 
@@ -1204,12 +1241,14 @@ class Dispatcher(metaclass=Singleton):
 			if resource is None:
 				resource = self.retrieveLocalResource(rID, originator = originator)
 			
-			# Check Permission
-			if not self.security.hasAccess(originator, resource, Permission.UPDATE, resultResource = resource):
-				raise ORIGINATOR_HAS_NO_PRIVILEGE(L.logDebug(f'originator: {originator} has no UPDATE privileges for resource: {resource.ri}'))
+			
+			# Check access permissions for the originator on the updated resource
+			# Might throw an ORIGINATOR_HAS_NO_PRIVILEGE exception
+			self.security.checkAccess(originator, resource, Permission.UPDATE, resultResource=resource)
+
 
 			# Update it locally
-			updatedResource = self.updateLocalResource(resource, dct, originator = originator)
+			updatedResource = self.updateLocalResource(resource, dct, originator=originator)
 
 		# Update remotely
 		else:
@@ -1264,15 +1303,12 @@ class Dispatcher(metaclass=Singleton):
 
 		fopsrn, id = self._checkHybridID(request, id) # overwrite id if another is given
 
+		# Call request pre-processing interceptors
+		self.interceptorManager.interceptRequestPreProcessing(request)
+
 		# Unknown resource ?
 		if not id and not fopsrn:
 			raise NOT_FOUND(L.logDebug('resource not found'))
-
-		# Handle operation execution time , and check CSE schedule and request expiration
-		self.handleOperationExecutionTime(request)
-		self._checkActiveCSESchedule()
-		self.checkRequestExpiration(request)
-		self.checkResultExpiration(request)
 
 		# handle fanout point requests
 		if (fanoutPointRsrc := self._getFanoutPointResource(fopsrn)) and fanoutPointRsrc.ty == ResourceTypes.GRP_FOPT:
@@ -1292,8 +1328,9 @@ class Dispatcher(metaclass=Singleton):
 		if not ResourceTypes.isRequestDeletable(resource.ty):
 			raise OPERATION_NOT_ALLOWED(f'DELETE not allowed for type: {resource.ty}')
 
-		if not self.security.hasAccess(originator, resource, Permission.DELETE, request=request, resultResource=resource):
-			raise ORIGINATOR_HAS_NO_PRIVILEGE(f'originator: {originator} has no DELETE privileges for resource: {resource.ri}')
+		# Check access permissions for the originator on the deleted resource
+		# Might throw an ORIGINATOR_HAS_NO_PRIVILEGE exception
+		self.security.checkAccess(originator, resource, Permission.DELETE, request=request, resultResource=resource)
 
 		# Check for virtual resource
 		if resource.isVirtual():
@@ -1422,9 +1459,9 @@ class Dispatcher(metaclass=Singleton):
 			if id in [ RC.cseRi, RC.cseRn ]:
 				raise OPERATION_NOT_ALLOWED('DELETE operation is not allowed for CSEBase')
 
-			# Check Permission
-			if not self.security.hasAccess(originator, resource, Permission.DELETE, resultResource=resource):
-				raise ORIGINATOR_HAS_NO_PRIVILEGE(L.logDebug(f'originator: {originator} has no DELETE access to: {resource.ri}'))
+			# Check access permissions for the originator on the deletedresource
+			# Might throw an ORIGINATOR_HAS_NO_PRIVILEGE exception
+			self.security.checkAccess(originator, resource, Permission.DELETE, resultResource=resource)
 
 			# delete it locally
 			self.deleteLocalResource(resource, originator = originator)
@@ -1479,11 +1516,8 @@ class Dispatcher(metaclass=Singleton):
 
 		srn, id = self._checkHybridID(request, id) # overwrite id if another is given
 
-		# Handle operation execution time, and check CSE schedule and request expiration
-		self.handleOperationExecutionTime(request)
-		self._checkActiveCSESchedule()
-		self.checkRequestExpiration(request)
-		self.checkResultExpiration(request)
+		# Call request pre-processing interceptors
+		self.interceptorManager.interceptRequestPreProcessing(request)
 
 		# get resource to be notified and check permissions
 		targetResource = self.retrieveResource(id)
@@ -1514,8 +1548,11 @@ class Dispatcher(metaclass=Singleton):
 			case _ if ResourceTypes.isNotificationEntity(targetResource.ty):
 				if id in [RC.cseRi, RC.cseRn]:
 					raise BAD_REQUEST('Cannot notify own CSEBase resource')
-				if not self.security.hasAccess(originator, targetResource, Permission.NOTIFY):
-					raise ORIGINATOR_HAS_NO_PRIVILEGE(L.logDebug(f'Originator has no NOTIFY privilege for: {id}'))
+
+				# Check access permissions for the originator on the notified resource
+				# Might throw an ORIGINATOR_HAS_NO_PRIVILEGE exception
+				self.security.checkAccess(originator, targetResource, Permission.NOTIFY)
+
 				#  A Notification to one of these resources will always be a Received Notify Request
 				return self.requestManager.handleReceivedNotifyRequest(id, request=request, originator=originator)
 		
@@ -1544,9 +1581,10 @@ class Dispatcher(metaclass=Singleton):
 		L.isDebug and L.logDebug(f'Sending NOTIFY to local resource: {ri}')
 		resource = self.retrieveLocalResource(ri, originator = originator)
 		
-		# Check Permission
-		if not self.security.hasAccess(originator, resource, Permission.NOTIFY):
-			raise ORIGINATOR_HAS_NO_PRIVILEGE(L.logDebug(f'Originator: {originator} has no NOTIFY access to: {resource.ri}'))
+		# Check access permissions for the originator on the notified resource
+		# Might throw an ORIGINATOR_HAS_NO_PRIVILEGE exception
+		self.security.checkAccess(originator, resource, Permission.NOTIFY)
+
 		
 		# Send notification
 		try:
@@ -1747,8 +1785,10 @@ class Dispatcher(metaclass=Singleton):
 		"""
 		L.isDebug and L.logDebug(f'Retrieving resource with permissions: {ri} for originator: {originator} permission: {permission}')
 		resource = self.retrieveResource(riFromID(ri), originator)
-		if not self.security.hasAccess(originator, resource, permission, resultResource = resource):
-			raise ORIGINATOR_HAS_NO_PRIVILEGE(L.logDebug(f'originator: {originator} has no access to the resource: {ri}'))
+
+		# Check access permissions for the originator on the retrieved resource
+		# Might throw an ORIGINATOR_HAS_NO_PRIVILEGE exception
+		self.security.checkAccess(originator, resource, permission, resultResource=resource)
 		return resource
 	
 
@@ -1766,76 +1806,6 @@ class Dispatcher(metaclass=Singleton):
 			if ty is None or r.ty == ty:	# ty is an int
 				#parentResource.childRemoved(r, originator)	# recursion here
 				self.deleteLocalResource(r, originator, parentResource = parentResource, doDeleteCheck = doDeleteCheck)
-
-	#########################################################################
-	#
-	#	Request execution utilities
-	#
-
-	def handleOperationExecutionTime(self, request:CSERequest) -> None:
-		"""	Handle operation execution time and request expiration. If the OET is set then
-			wait until the provided timestamp is reached.
-
-			Args:
-				request: The request to check.
-		"""
-		if request.oet:
-			# Calculate the dealy
-			delay = timeUntilAbsRelTimestamp(request.oet)
-			L.isDebug and L.logDebug(f'Waiting: {delay:.4f} seconds until delayed execution')
-			# Just wait some time
-			waitFor(delay)	
-
-
-	def checkRequestExpiration(self, request:CSERequest) -> None:
-		"""	Check request expiration timeout if a request timeout is give.
-
-			Args:
-				request: The request to check.
-
-			Raises:
-				`REQUEST_TIMEOUT`: In case the request is expired 
-		"""
-		if request._rqetUTCts is not None and timeUntilTimestamp(request._rqetUTCts) <= 0.0:
-			raise REQUEST_TIMEOUT(L.logDebug('request timed out reached'))
-
-
-	def checkResultExpiration(self, request:CSERequest) -> None:
-		""" Check result expiration timeout if a result timeout is given.
-
-			Args:
-				request: The request to check.
-
-			Raises:
-				`REQUEST_TIMEOUT`: In case the result is expired 
-				`BAD_REQUEST`: In case the request expiration timestamp is greater than the result expiration timestamp.
-		"""
-		if not request.rset:
-			return
-		if timeUntilTimestamp(request._rsetUTCts) <= 0.0:
-			raise REQUEST_TIMEOUT(L.logDebug('result timed out reached'))
-		if request.rqet is not None and request._rsetUTCts < request._rqetUTCts:
-			raise BAD_REQUEST(L.logDebug('result expiration timestamp must be greater than request expiration timestamp'), data = request)
-
-
-	def _checkActiveCSESchedule(self) -> None:
-		"""	Check if the CSE is currently active according to its schedule.
-
-			Raises:
-				`TARGET_NOT_REACHABLE`: In case the CSE is not active.
-		"""
-		if not self.timeManager:
-			L.isDebug and L.logDebug('TimeManager plugin is disabled, cannot check CSE schedule. Defaulting to active.')
-			return
-		if self.timeManager.cseActiveSchedule:
-			# Only check if the CSE has at least one schedule
-			# Otherwise the CSE is always active
-			for s in self.timeManager.cseActiveSchedule:
-				if cronMatchesTimestamp(s):
-					return
-			# TODO not sure if this is the right error code
-			raise TARGET_NOT_REACHABLE(L.logDebug('request exection time outside of CSE\'s allowed schedule'))
-
 
 
 	#########################################################################

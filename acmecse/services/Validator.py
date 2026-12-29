@@ -14,18 +14,18 @@ import re, json
 import isodate
 
 from ..etc.Types import AttributePolicy, ResourceAttributePolicyDict, AttributePolicyDict, BasicType, Cardinality
-from ..etc.Types import RequestOptionality, Announced, AttributePolicy, ResultContentType
+from ..etc.Types import RequestOptionality, Announced, AttributePolicy, ResultContentType, CSERequest
 from ..etc.Types import JSON, FlexContainerAttributes, FlexContainerSpecializations, GeometryType, GeoSpatialFunctionType
 from ..etc.Types import CSEType, ResourceTypes, Permission, Operation, BatteryStatus, IdentifierScope
 from ..etc.ResponseStatusCodes import ResponseStatusCode, BAD_REQUEST, ResponseException, CONTENTS_UNACCEPTABLE
 from ..etc.JSONUtils import pureResource
-from ..etc.IDUtils import toCSERelative, toAbsolute, toSPRelative, isValidAEI, isCSERelative, isSPRelative, isAbsolute
-from ..etc.Utils import strToBool
+from ..etc.IDUtils import toCSERelative, toAbsolute, toSPRelative, isValidAEI, isValidSPID, isValidCSI, isCSERelative, isSPRelative, isAbsolute
+from ..etc.Utils import strToBool, isValidPOA
 from ..helpers.TextTools import findXPath, soundsLike
-from ..etc.DateUtils import fromAbsRelTimestamp
 from ..helpers import TextTools
-from ..runtime.Logging import Logging as L
+from ..etc.DateUtils import fromAbsRelTimestamp
 from ..etc.Constants import RuntimeConstants as RC
+from ..runtime.Logging import Logging as L
 from ..helpers.Singleton import Singleton
 from ..runtime.PluginSupport import requires
 
@@ -40,7 +40,7 @@ if TYPE_CHECKING:	# only import for type checking to avoid circular imports
 attributePolicies:ResourceAttributePolicyDict = {}
 """ General attribute Policies.
 
-	{ ResourceType : AttributePolicy }
+	{ (ResourceType|str, attributeName) : AttributePolicy }
 """
 
 # Will be filled by further specialization definitions.
@@ -84,15 +84,42 @@ _valueNameMappings = {
 #'net': lambda v: NotificationEventType(int(v)).name,
 
 
+_scheduleRegex = re.compile(r'(^((\*\/)?([0-5]?[0-9])((\,|\-|\/)([0-5]?[0-9]))*|\*)\s+((\*\/)?([0-5]?[0-9])((\,|\-|\/)([0-5]?[0-9]))*|\*)\s+((\*\/)?((2[0-3]|1[0-9]|[0-9]|00))((\,|\-|\/)(2[0-3]|1[0-9]|[0-9]|00))*|\*)\s+((\*\/)?([1-9]|[12][0-9]|3[01])((\,|\-|\/)([1-9]|[12][0-9]|3[01]))*|\*)\s+((\*\/)?([1-9]|1[0-2])((\,|\-|\/)([1-9]|1[0-2]))*|\*)\s+((\*\/)?[0-6]((\,|\-|\/)[0-6])*|\*|00)\s+((\*\/)?([1-9][0-9]*)((\,|\-|\/)([1-9][0-9]*))*|\*)\s*$)')
+"""	Compiled regular expression that matches a valid cron-like schedule: "second minute hour day month weekday year" """
+
+
+_idDomainRegex = re.compile(r'^[^@]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$')
+"""	Compiled regular expression that matches a valid ID@domain.name format. """
+
+# TODO allowed media type chars
+_cnfRegex = re.compile(
+	r'^[^:/]+/[^:/]+:[0-2]$'
+	+ r'|^[^:/]+/[^:/]+:[0-2]:[0-5]$'
+)
+"""	Compiled regular expression that matches a valid contentInfo string. """
+
+
+_originatorPatternWildcardRegex = re.compile(r'\*')
+"""	Compiled regular expression that finds "*" wildcard characters in an originatorPattern value. """
+
+
+_originatorPatternCharsetRegex = re.compile(r'[a-zA-Z0-9\-._/*]+')
+"""	Compiled regular expression for the allowed characters in an originatorPattern value:
+	the same unreserved character set as IDCSR/AEID/CSEID/SPID, plus "/" (segment separator)
+	and "*" (wildcard). """
+
+
+_idcsrRegex = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')
+"""	Compiled regular expression for the m2m:resourceName grammar (TS-0004, Table 6.3.3-1):
+	a letter or digit, followed by zero or more letters, digits, "-", ".", or "_".
+	Used for IDCSR (rn, ri). """
+
 @requires(importer='acmecse.runtime.Importer')
 class Validator(metaclass=Singleton):
 	"""	Validator class. """
 
 	importer: Importer = None
 	""" Injected Importer instance. """
-
-	_scheduleRegex = re.compile(r'(^((\*\/)?([0-5]?[0-9])((\,|\-|\/)([0-5]?[0-9]))*|\*)\s+((\*\/)?([0-5]?[0-9])((\,|\-|\/)([0-5]?[0-9]))*|\*)\s+((\*\/)?((2[0-3]|1[0-9]|[0-9]|00))((\,|\-|\/)(2[0-3]|1[0-9]|[0-9]|00))*|\*)\s+((\*\/)?([1-9]|[12][0-9]|3[01])((\,|\-|\/)([1-9]|[12][0-9]|3[01]))*|\*)\s+((\*\/)?([1-9]|1[0-2])((\,|\-|\/)([1-9]|1[0-2]))*|\*)\s+((\*\/)?[0-6]((\,|\-|\/)[0-6])*|\*|00)\s+((\*\/)?(([2-9][0-9][0-9][0-9]))((\,|\-|\/)([2-9][0-9][0-9][0-9]))*|\*)\s*$)')
-	"""	Compiled regular expression that matches a valid cron-like schedule: "second minute hour day month weekday year" """
 
 
 	def initialize(self) -> None:
@@ -112,13 +139,50 @@ class Validator(metaclass=Singleton):
 	#########################################################################
 
 
-	def validateResourceUpdate(self, resource:Resource, dct:JSON, doValidateAttributes:bool=False) -> None:
+	def validateResourceShortname(self, cseRequest: CSERequest) -> None:
+		""" Validate the resource type in the request's primitive content. 
+
+			Args:
+				cseRequest: The CSERequest to validate.
+			Raises:
+				BAD_REQUEST: If the resource type is missing or invalid.
+		"""
+		_topElement = cseRequest.topElement
+		if not _topElement or cseRequest.op != Operation.CREATE: # There might be none
+			return
+		match cseRequest.ty:
+
+			case ResourceTypes.FCNT | ResourceTypes.FCNTAnnc | ResourceTypes.FCI:
+				if not self.hasFlexContainerSpecialization(_topElement):
+					raise BAD_REQUEST(L.logDebug(f'Unsupported flexContainer specialization: {_topElement} in primitive content'))
+				# -> Validation of cnd is done in the FlexContainer and FlexContainerAnnc activate() methods
+			
+			case ResourceTypes.MGMTOBJ | ResourceTypes.MGMTOBJAnnc:
+				# Validate that the top element is a known MgmtObj resource type and that the mgd is present and valid
+				if _topElement not in ResourceTypes.mgmtObjShortNames():
+					raise BAD_REQUEST(L.logDebug(f'Unknown MgmtObj resource type: {_topElement} in primitive content'))
+				if (_mgd := findXPath(cseRequest.pc, f'{_topElement}/mgd')) is None:
+					raise BAD_REQUEST(L.logDebug(f'Missing mgd for MgmtObj resource type: {_topElement} in primitive content'))
+				if _topElement not in ResourceTypes.resourceTypeNameByMgd(_mgd):
+					raise BAD_REQUEST(L.logDebug(f'mgd: {_mgd} doesn\'t match resource type: {_topElement} in primitive content'))
+			
+			case _:
+				if _topElement != ResourceTypes(cseRequest.ty).typeShortname():
+					raise BAD_REQUEST(L.logDebug(f'Resource type in primitive content: {_topElement} doesn\'t match request ty: {cseRequest.ty}'))
+
+
+	def validateResourceUpdate(self, 
+							   resource: Resource, 
+							   dct: JSON, 
+							   doValidateAttributes: Optional[bool] = False, 
+							   request: Optional[CSERequest] = None) -> None:
 		"""	Validate a resource update dictionary. Besides of the attributes it also validates the resource type.
 
 			Args:
 				resource: The resource to validate the update request for.
 				dct: The JSON dictionary of the update request.
 				doValidateAttributes: Boolean indicating whether to validate the attributes.
+				request: The CSERequest used for the update.
 
 			See Also:
 				`validateAttributes`
@@ -136,16 +200,18 @@ class Validator(metaclass=Singleton):
 									resource._attributes, 
 									create=False, 
 									createdInternally=resource.isCreatedInternally(), 
-									isAnnounced=resource.isAnnounced())
+									isAnnounced=resource.isAnnounced(),
+									rvi=request.rvi if request else None)
 
 
-	def	validateAttributes(self, resource:JSON, 
-								 typeShortname:str, 
-								 ty:Optional[ResourceTypes]=ResourceTypes.UNKNOWN, 
-								 attributes:Optional[AttributePolicyDict]=None, 
-								 create:Optional[bool]=True, 
-								 createdInternally:Optional[bool]=False, 
-								 isAnnounced:Optional[bool]=False) -> None:
+	def	validateAttributes(self, resource: JSON, 
+								 typeShortname: str, 
+								 ty: Optional[ResourceTypes] = ResourceTypes.UNKNOWN, 
+								 attributes: Optional[AttributePolicyDict] = None, 
+								 create: Optional[bool] = True, 
+								 createdInternally: Optional[bool] = False, 
+								 isAnnounced: Optional[bool] = False,
+								 rvi: Optional[str] = None) -> None:
 		""" Validate a resources' attributes for types etc.
 
 			Args:
@@ -156,10 +222,11 @@ class Validator(metaclass=Singleton):
 				create: Boolean indicating whether this a CREATE request
 				createdInternally: Boolean indicating that a resource is created internally
 				isAnnounced: Boolean indicating that a resource is announced
+				rvi: The release version indicator
 			Return:
-				Result object
+				None
 		"""
-		L.isDebug and L.logDebug('validating attributes')
+		L.isDebug and L.logDebug('Validating attributes')
 
 		# Just return in case we are in the importing phase
 		if self.importer.isImporting:
@@ -209,7 +276,7 @@ class Validator(metaclass=Singleton):
 			# Only for UPDATE checks attribute not in request so we can skip it
 			if not create and attributeName not in pureResDict:
 				continue
-
+						
 			# Get the correct tuple for a resource when there are more definitions
 			# Used a couple of times below
 			policyOptional = policy.select(optionalIndex)
@@ -248,6 +315,16 @@ class Validator(metaclass=Singleton):
 						raise BAD_REQUEST(L.logWarn(f'found non-announced attribute: {attributeName}'))
 					continue
 
+				# Check whether the attribute is allowed for the release version
+				if (_releases := policy.releases) and rvi:
+					match len(_releases):
+						case 1:
+							if rvi < _releases[0]:
+								raise BAD_REQUEST(L.logWarn(f'attribute: {attributeName} is not allowed for release: {rvi}'))
+						case 2:
+							if not (_releases[0] <= rvi <= _releases[1]):
+								raise BAD_REQUEST(L.logWarn(f'attribute: {attributeName} is not allowed for release: {rvi}'))
+
 				# Special handling for the ACP's pvs attribute
 				if attributeName == 'pvs':
 					self.validatePvs(pureResDict)
@@ -269,10 +346,10 @@ class Validator(metaclass=Singleton):
 				raise BAD_REQUEST(L.logWarn(f'Attribute/value validation error: {attributeName}={str(attributeValue)} ({e.dbg})'))
 
 
-	def validateAttribute(self, attribute:str, 
-								value:Any, 
-								attributeType:Optional[BasicType]=None, 
-								rtype:Optional[ResourceTypes]=ResourceTypes.ALL) -> Tuple[BasicType, Any]:
+	def validateAttribute(self, attribute: str, 
+								value: Any, 
+								attributeType: Optional[BasicType] = None, 
+								rtype: Optional[ResourceTypes] = ResourceTypes.ALL) -> Tuple[BasicType, Any]:
 		""" Validate a single attribute. 
 		
 			Args:
@@ -316,14 +393,12 @@ class Validator(metaclass=Singleton):
 		# Only support some types for now, but this can be easily extended later
 		ap = self.getAttributePolicy(None, attr=elementName)
 		if ap:
-			match ap.rtypes[0]:	
-				case ResourceTypes.NOTIFICATION | ResourceTypes.RESPONSE:
-					L.isDebug and L.logDebug(f'validating primitive content: {elementName}')
-					self._validateType(ap.type, pc.get(elementName), convert=True, policy=ap)
-				
-				case _:
-					L.logErr(f'Ignoring validation for primitive content element: {elementName} - No policy found for this element')
-					pass
+			if ap.rtypes & {ResourceTypes.NOTIFICATION, ResourceTypes.RESPONSE}:
+				L.isDebug and L.logDebug(f'validating primitive content: {elementName}')
+				self._validateType(ap.type, pc.get(elementName), convert=True, policy=ap)
+			else:
+				L.logErr(f'Ignoring validation for primitive content element: {elementName} - No policy found for this element')
+				pass
 		
 
 	#
@@ -346,20 +421,13 @@ class Validator(metaclass=Singleton):
 			raise BAD_REQUEST(L.logWarn('Attribute pvs/acr must not be an empty list'))
 
 
-	# TODO allowed media type chars
-	cnfRegex = re.compile(
-		r'^[^:/]+/[^:/]+:[0-2]$'
-		+ r'|^[^:/]+/[^:/]+:[0-2]:[0-5]$'
-	)
-	"""	Compiled regular expression that matches a valid contentInfo string. """
-
 	def validateCNF(self, value:str) -> None:
 		"""	Validate the contents of the *contentInfo* attribute. 
 
 			Args:
 				value: The value to validate.
 		"""
-		if isinstance(value, str) and re.match(self.cnfRegex, value) is not None:
+		if isinstance(value, str) and re.match(_cnfRegex, value) is not None:
 			return
 		raise BAD_REQUEST(f'validation of cnf attribute failed: {value}')
 		# fall-through
@@ -547,44 +615,75 @@ class Validator(metaclass=Singleton):
 		flexContainerAttributes.clear()
 
 
-	def addFlexContainerSpecialization(self, typeShortname:str, cnd:str, lname:str) -> bool:
+	def addFlexContainerSpecialization(self, typeShortname:str, cnd:str, lname:str, children:list[str]) -> bool:
 		"""	Add flexContainer specialization information to the internal dictionary.
 		
 			Args:
 				typeShortname: String, domain and short name of the flexContainer specialization.
 				cnd: String, the containerDefinition of the flexContainer specialization.
 				lname: String, the long name of the flexContainer specialization.
+				children: List of strings, the allowed child specializations of the flexContainer specialization.
 			Return:
 				Boolean, indicating whether a specialization was added successfully. 
 
 		"""
-		if not typeShortname in flexContainerSpecializations:
-			flexContainerSpecializations[typeShortname] = (cnd, lname)
+		if not self.hasFlexContainerSpecialization(typeShortname):
+			flexContainerSpecializations[typeShortname] = (cnd, lname, children)
 			return True
+		L.isDebug and L.logDebug(f'FlexContainer specialization for typeShortname {typeShortname} already exists, not adding.')
 		return False
 
 
-	def getFlexContainerSpecialization(self, typeShortname:str) -> Tuple[str, str]:
+	def getFlexContainerSpecialization(self, typeShortname:str) -> Tuple[str, str, list[str]]:
 		"""	Return the availale data for a flexContainer specialization.
 		
 			Args:
 				typeShortname: String, domain and short name of the flexContainer specialization.
 			Return:
-				Tuple with the flexContainer specialization data (or None if none exists). The tuple contains the containerDefinition and the long name.
+				Tuple with the flexContainer specialization data (or None if none exists). 
+				The tuple contains the containerDefinition, the long name, and the allowed child specializations.
 		"""
 		return flexContainerSpecializations.get(typeShortname)
 
+
+	def getAllFlexContainerSpecializations(self) -> FlexContainerSpecializations:
+		"""	Return all available flexContainer specializations.
+		
+			Return:
+				FlexContainerSpecializations, a dictionary with all flexContainer specialization data.
+		"""
+		return flexContainerSpecializations
 	
-	def hasFlexContainerContainerDefinition(self, cnd:str) -> bool:
-		"""	Test whether a flexContainer specialization with a containerDefinition exists.
-				
+
+	def hasFlexContainerSpecialization(self, typeShortname:str) -> bool:
+		"""	Test whether a flexContainer specialization with the given typeShortname exists.
+		
 			Args:
-				cnd: String, containerDefinition
+				typeShortname: String, domain and short name of the flexContainer specialization.
 			Return:
 				Boolean, indicating existens.
 
 		"""
-		return any(( each for each in flexContainerSpecializations.values() if each[0] == cnd ))
+		return typeShortname in flexContainerSpecializations
+
+	
+	def hasFlexContainerContainerDefinition(self, cnd: str, tpe: str|None=None) -> bool:
+		"""	Test whether a flexContainer specialization with a containerDefinition exists. 
+			If *tpe* is provided, it, and its 'Annc' and 'Inst' variants, will be excluded from the search.
+				
+			Args:
+				cnd: String, containerDefinition of the flexContainer specialization.
+				tpe: Optional string, the type of the flexContainer specialization to exclude from the search.
+				
+			Return:
+				Boolean, indicating existens.
+
+		"""
+		tpe = tpe if not tpe.endswith(('Annc', 'Inst')) else tpe[:-4]
+		return any(( _t 
+		             for _t, _v in flexContainerSpecializations.items() 
+					 if _v[0] == cnd and (tpe is None or _t not in (tpe, f'{tpe}Annc', f'{tpe}Inst')) 
+				  ))
 	
 
 	def clearFlexContainerSpecializations(self) -> None:
@@ -632,25 +731,47 @@ class Validator(metaclass=Singleton):
 		if specific:
 			return None
 		
-		# Try Request or Response parameters
-		if (ap := attributePolicies.get((ResourceTypes.REQUEST, attr))):
-			return ap
-		if (ap := attributePolicies.get((ResourceTypes.RESPONSE, attr))):
-			return ap
-		if (ap := attributePolicies.get((ResourceTypes.NOTIFICATION, attr))):
-			return ap
+		# Try Request or Response parameters, notifications, aLL, or REQRESP
+		for rtype in (ResourceTypes.REQUEST, ResourceTypes.RESPONSE, ResourceTypes.NOTIFICATION, ResourceTypes.ALL, ResourceTypes.REQRESP):
+			if (ap := attributePolicies.get((rtype, attr))):
+				return ap
 
-		# If it couldn't be found, look whether it has been defined for ALL
-		if (ap := attributePolicies.get((ResourceTypes.ALL, attr))):
-			return ap
-
-		# Request or Reponse Attribute?
-		if (ap := attributePolicies.get((ResourceTypes.REQRESP, attr))):
-			return ap
-		
 		# TODO look for other types, requests, filter...
 		return None
-	
+
+
+	def isAttributeValidForAnyRelease(self, attribute: str,
+											rtype: ResourceTypes,
+											releases: list[str]) -> bool:
+		""" Determine whether the attribute policy for *attribute* / *rtype* is valid
+			for at least one of the given release versions.
+
+			Args:
+				attribute: Name of the attribute.
+				rtype: Resource type to look up the attribute policy for.
+				releases: Release version strings to check against, eg. [ "3", "3a", "4" ].
+					Order doesn't matter. Callers with a single release value must wrap
+					it in a list themselves (eg. [ rvi ]).
+			Return:
+				True if the attribute policy has no release restriction (valid for every
+				release), or if at least one of *releases* satisfies its restriction.
+				False if no attribute policy is found for *attribute* / *rtype*, or if
+				none of *releases* satisfy its restriction.
+		"""
+		if not (policy := self.getAttributePolicy(rtype, attribute)):
+			L.isDebug and L.logDebug(f'No attribute policy found for attribute {attribute} of resource type {rtype}')
+			return False
+		
+		if not (_releases := policy.releases):
+			return True		# No restriction: valid for every release
+
+		match len(_releases):
+			case 1:
+				return any(r >= _releases[0] for r in releases)
+			case 2:
+				return any(_releases[0] <= r <= _releases[1] for r in releases)
+		return True
+
 
 	def getAttributePoliciesByName(self, attr:str) -> Optional[list[AttributePolicy]]:
 		"""	Return the attribute policies for an attribute name.
@@ -663,12 +784,12 @@ class Validator(metaclass=Singleton):
 		"""
 		result = { }
 		keys = attributePolicies.keys()
-		_attrlower = attr.lower()
+		_attrFold = attr.casefold()
 
 		# First search for the specific attribute name
 		for each in keys:
 			s = each[1]
-			if s == _attrlower:
+			if s.casefold() == _attrFold:
 				result[s] = attributePolicies[each]
 				break
 
@@ -677,7 +798,7 @@ class Validator(metaclass=Singleton):
 			for each in keys:
 				s = each[1]
 				v = attributePolicies[each]
-				if soundsLike(_attrlower, v.lname, 99):
+				if soundsLike(_attrFold, v.lname, 99):
 					if s not in result:
 						result[s] = v
 		
@@ -685,7 +806,7 @@ class Validator(metaclass=Singleton):
 			for each in keys:
 				s = each[1]
 				v = attributePolicies[each]
-				if _attrlower in v.lname.lower():
+				if _attrFold in v.lname.casefold():
 					if s not in result:
 						result[s] = v
 
@@ -950,11 +1071,17 @@ class Validator(metaclass=Singleton):
 				raise BAD_REQUEST(f'invalid type: {type(value).__name__}. Expected: positive integer')
 
 			case BasicType.enum:
-				if isinstance(value, int):
-					if policy is not None and len(policy.evalues) and value not in policy.evalues:
-						raise BAD_REQUEST('undefined enum value')
-					return (dataType, value)
-				raise BAD_REQUEST(f'invalid type: {type(value).__name__}. Expected: integer')
+				match value:
+					case int():
+						if policy is not None and len(policy.evalues) and value not in policy.evalues:
+							raise BAD_REQUEST(f'undefined enum value "{value}" for enum "{policy.etype}"')
+						return (dataType, value)
+					case str():
+						if policy is not None and len(policy.evalues) and value not in policy.evalues:
+							raise BAD_REQUEST(f'undefined enum value "{value}" for enum "{policy.etype}"')
+						return (dataType, value)
+					case _:
+						raise BAD_REQUEST(f'invalid type: {type(value).__name__}. Expected: integer or string')
 			
 			case BasicType.nonNegInteger:
 				if isinstance(value, int) and value >= 0:
@@ -991,7 +1118,29 @@ class Validator(metaclass=Singleton):
 			case BasicType.string | BasicType.anyURI if isinstance(value, str):
 				return (dataType, value)
 
-			case BasicType.ID | BasicType.IDCSR if isinstance(value, str):	# TODO check for valid resourceID
+			case BasicType.ID if isinstance(value, str):	# TODO check for valid resourceID
+				return (dataType, value)
+
+			case BasicType.IDCSR if isinstance(value, str):
+				# TS-0004, Table 6.3.3-1 (m2m:resourceName): (ALPHA / DIGIT) *(ALPHA / DIGIT / "-" / "." / "_")
+				if not _idcsrRegex.fullmatch(value):
+					raise BAD_REQUEST(f'invalid resource identifier: "{value}" - must start with a letter or digit, followed by letters, digits, "-", ".", or "_"')
+				return (dataType, value)
+
+			case BasicType.originatorPattern if isinstance(value, str):
+				if len(value) == 0:
+					raise BAD_REQUEST('invalid originatorPattern: value must not be empty')
+				# The 'all' keyword is not a pattern and has no wildcard or charset restrictions
+				if value != 'all':
+					if not _originatorPatternCharsetRegex.fullmatch(value):
+						raise BAD_REQUEST(f'invalid originatorPattern: "{value}" contains characters that are not allowed')
+					# TS-0003, 7.1.3: a "*" wildcard's scope is terminated by a following
+					# "/", so it may only appear as the last character of a segment - i.e.
+					# at the very end of the value, or immediately before a "/".
+					for m in _originatorPatternWildcardRegex.finditer(value):
+						i = m.start()
+						if i != len(value) - 1 and value[i + 1] != '/':
+							raise BAD_REQUEST(f'invalid originatorPattern: "{value}" - a wildcard ("*") must be the last character of a segment (at the end of the value, or immediately before a "/")')
 				return (dataType, value)
 	
 			case BasicType.token if isinstance(value, str):
@@ -1030,7 +1179,7 @@ class Validator(metaclass=Singleton):
 					typeName = policy.lTypeName if policy.type == BasicType.list else policy.typeName;
 					choiceAttributes:list[str] = []
 					for k, v in value.items():
-						if not (p := self.getAttributePolicy(typeName, k)):
+						if not (p := self.getAttributePolicy(typeName, k, True)):
 							raise BAD_REQUEST(f'unknown or undefined attribute:{k} in complex type: {typeName}')
 						if policy.choice:
 							choiceAttributes.append(k)
@@ -1061,18 +1210,23 @@ class Validator(metaclass=Singleton):
 				raise BAD_REQUEST(f'invalid type: {type(value).__name__}. Expected: integer')
 			
 			case BasicType.SPID if isinstance(value, str):
-				if len(value) < 3 or not value.startswith('//') or value[2] == '/':
+				if not isValidSPID(value):
 					raise BAD_REQUEST(f'invalid SPID type: {value} must be in the format "//<SPID>"')
 				return (dataType, value)
-		
+
 			case BasicType.CSEID if isinstance(value, str):
-				if len(value) < 2 or not value.startswith('/') or value.startswith('//'):
+				if not isValidCSI(value):
 					raise BAD_REQUEST(f'invalid CSEID type: {value} must be in the format "/<CSEID>"')
 				return (dataType, value)
 			
 			case BasicType.AEID if isinstance(value, str):
 				if not isValidAEI(value):
 					raise BAD_REQUEST(f'invalid AEID type: {value} is not a valid AEID.')
+				return (dataType, value)
+
+			case BasicType.pointOfAccess if isinstance(value, str):
+				if not isValidPOA(value):
+					raise BAD_REQUEST(f'invalid pointOfAccess: {value} must be a valid POA URL')
 				return (dataType, value)
 
 			case BasicType.float:
@@ -1102,7 +1256,7 @@ class Validator(metaclass=Singleton):
 				return (dataType, value)
 
 			case BasicType.schedule:
-				if isinstance(value, str) and re.match(self._scheduleRegex, value):
+				if isinstance(value, str) and re.match(_scheduleRegex, value):
 					return (dataType, value)
 				raise BAD_REQUEST(f'invalid type: {type(value).__name__} or pattern {value}. Expected: cron-like schedule')
 
@@ -1123,6 +1277,16 @@ class Validator(metaclass=Singleton):
 				return (dataType, value)
 			
 			case BasicType.jsonLike if isinstance(value, (str, int, float, bool, dict, list)):
+				return (dataType, value)
+
+			case BasicType.externalID if isinstance(value, str):
+				if not re.match(_idDomainRegex, value):
+					raise BAD_REQUEST(f'invalid externalID: {value} must be in the format "<ID>@<domain.name>"')
+				return (dataType, value)
+
+			case BasicType.triggerRecipientID if isinstance(value, int):
+				if not (0 <= value <= 65535):
+					raise BAD_REQUEST(f'invalid triggerRecipientID: {value} must be in the range 0-65535')
 				return (dataType, value)
 
 			case BasicType.any:
@@ -1184,7 +1348,7 @@ class Validator(metaclass=Singleton):
 		
 		# L.logWarn(f'Converting attribute {value} - {typ} - {policy} to Absolute ({isRemoteSP}) or SP-relative form.')
 		match typ:
-			case BasicType.ID:
+			case BasicType.ID | BasicType.originatorPattern:
 				# L.inspect(toAbsolute(value, spId=RC.cseSpid) if isRemoteSP else toSPRelative(value))
 				match scope:
 					case IdentifierScope.CSERelative:

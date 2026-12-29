@@ -504,8 +504,8 @@ class WebSocketServer(object):
 			# Allow empty wsOriginator for AE registrations
 			if wsOriginator is None:
 				if not (request.op == Operation.CREATE and request.ty == ResourceTypes.AE):
-					raise ResponseException(ResponseStatusCode.ORIGINATOR_HAS_NO_PRIVILEGE, 
-											dbg = L.logWarn(f'Unknown WS connections (no X-M2M-Origin header) are only allowed for AE registrations'))
+					raise ORIGINATOR_HAS_NO_PRIVILEGE(L.logWarn(f'Unknown WS connections (no X-M2M-Origin header) are only allowed for AE registrations'))
+				
 				# Else, the request must be an AE registration
 
 			# Compare the originator and the from, only for Mca
@@ -812,12 +812,12 @@ class WebSocketServer(object):
 
 		if config.websocket_security_useTLS:
 			if (val := config.websocket_address).startswith('ws:'):
-				Configuration._warning(r'Changing "ws" to "wss" in [i]\[websocket]:address[/i]')
+				Configuration._warning(r'Changing "ws" to "wss" in [b u]\[websocket]:address[/b u]')
 				config.websocket_address = val.replace('ws:', 'wss:')
 			# registrar might still be accessible via another protocol
 		else: 
 			if (val := config.websocket_address).startswith('wss:'):
-				Configuration._warning(r'Changing "wss" to "ws" in [i]\[websocket]:address[/i]')
+				Configuration._warning(r'Changing "wss" to "ws" in [b u]\[websocket]:address[/b u]')
 				config.websocket_address = val.replace('wss:', 'ws:')
 			# registrar might still be accessible via another protocol
 

@@ -60,7 +60,7 @@ _iniValues = {
 		'registrarCseHost': '${hostIPAddress}',
 		'registrarCsePort': 8080,
 		'registrarCseID': 'id-in',
-		'registrarCseName': 'cse-in',
+		'registrarCseName': '-',
 		'INCSEcseID': 'id-in',
 	},
 	'ASN' : { 
@@ -77,7 +77,7 @@ _iniValues = {
 		'registrarCseHost': '${hostIPAddress}',
 		'registrarCsePort': 8081,
 		'registrarCseID': 'id-mn',
-		'registrarCseName': 'cse-mn',
+		'registrarCseName': '-',
 		'INCSEcseID': 'id-in',
 	}		
 }
@@ -453,7 +453,7 @@ def buildUserConfigFile(configFile:Optional[str],
 			'registrarCseName':	inquirer.text(
 									message = 'The Name of the Registrar CSE:',
 									default = _iniValues[cseType]['registrarCseName'],
-									long_instruction = 'The resource name of the remote (Registrar) CSE.',
+									long_instruction = 'The resource name of the remote (Registrar) CSE. Use "-" as a placeholder.',
 									validate = lambda result: isValidID(result) or _containsVariable(result),
 									amark = '✓', 
 									invalid_message = 'Invalid CSE Name. Must not be empty and must only contain letters, digits, and the characters [-, _, .].',
@@ -805,6 +805,7 @@ def buildUserConfigFile(configFile:Optional[str],
 			'timeseries': cseEnvironment != 'Minimal',
 			'remotecse': cseEnvironment != 'Minimal',
 			'announcement': cseEnvironment != 'Minimal',
+			'triggerrequest': cseEnvironment != 'Minimal',
 			'httpmanagement': cseEnvironment in ('Development', 'Introduction', 'Regular', 'ETSI MEC'),
 			'httpstructure': cseEnvironment in ('Development', 'Introduction', 'ETSI MEC'),
 			'httpuppertester': cseEnvironment in ('Development', 'Introduction'),
@@ -829,6 +830,7 @@ def buildUserConfigFile(configFile:Optional[str],
 				Choice('statistics', 'Statistics', enabled=endis['statistics']),
 				Choice('time', 'Time Services', enabled=endis['time']),
 				Choice('timeseries', 'Time Series Support', enabled=endis['timeseries']),
+				Choice('triggerrequest', 'Trigger Request', enabled=endis['triggerrequest']),
 			],
 	        instruction='(select with cursor keys and <space>, confirm with <enter>)' , 
 			long_instruction='Enable or disable certain CSE features',
@@ -1874,7 +1876,7 @@ def buildUserConfigFile(configFile:Optional[str],
 
 		# Add Registration originators
 		onboardingConfig['cse.registration'] = {
-			'allowedCSROriginators': '/id-in,/id-mn,/id-asn'
+			'allowedCSROriginators': '/*'
 		}
 
 
@@ -1900,6 +1902,7 @@ def buildUserConfigFile(configFile:Optional[str],
 		_setOption(onboardingConfig, 'cse.service.timeSeries', 'enable', str(enDisFeatures.get('timeseries', True)), toLower=True)
 		_setOption(onboardingConfig, 'cse.service.remoteCSE', 'enable', str(enDisFeatures.get('remotecse', True)), toLower=True)
 		_setOption(onboardingConfig, 'cse.service.announcement', 'enable', str(enDisFeatures.get('announcement', True)), toLower=True)
+		_setOption(onboardingConfig, 'cse.service.triggerRequest', 'enable', str(enDisFeatures.get('triggerrequest', True)), toLower=True)
 
 
 		# prompt for advanced settings

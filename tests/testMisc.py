@@ -9,10 +9,11 @@
 
 import unittest, sys
 if '..' not in sys.path:
-	sys.path.append('..')
+	sys.path.insert(0, '..')
 import isodate
 from acmecse.etc.Types import NotificationEventType, ResponseStatusCode as RC, ResourceTypes as T, ResponseType
 from acmecse.etc.DateUtils import getResourceDate
+from acmecse.helpers.TextTools import findXPath
 from init import *
 
 # TODO move a couple of tests to a http or general request test
@@ -169,8 +170,18 @@ class TestMisc(unittest.TestCase):
 	@unittest.skipIf(noCSE, 'No CSEBase')
 	def test_createWithWrongResourceType(self) -> None:
 		"""	Create resource with not matching name and type -> Fail """
-		dct = 	{ 'm2m:ae' : { 
+		dct = 	{ 'm2m:ae' : {
 					'rn' : 'foo',
+				}}
+		_, rsc = CREATE(cseURL, ORIGINATOR, T.CNT, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createResourceInvalidRNFail(self) -> None:
+		"""	Create resource with an rn containing an invalid character -> Fail """
+		dct = 	{ 'm2m:cnt' : {
+					'rn' : 'invalid*rn',
 				}}
 		_, rsc = CREATE(cseURL, ORIGINATOR, T.CNT, dct)
 		self.assertEqual(rsc, RC.BAD_REQUEST)
@@ -285,7 +296,7 @@ class TestMisc(unittest.TestCase):
 	@unittest.skipIf(noCSE, 'No CSEBase')
 	@unittest.skipIf(BINDING not in [ 'http', 'https' ], 'only for http')
 	def test_createAEContentTypeWithSpacesHeader(self) -> None:
-		""" Create <AE> with a content header with spaces (http only)"""
+		""" Create <AE> with a content-type header with spaces (http only)"""
 		dct = 	{ 'm2m:ae' : {
 					'rn': aeRN,
 					'api': 'Nacme',
@@ -294,11 +305,75 @@ class TestMisc(unittest.TestCase):
 				}}
 		# Space in Content-Type header field
 		ae, rsc = CREATE(cseURL, ORIGINATOREmpty, T.AE, dct, headers={'Content-Type' : 'application/json;       ty=2'})
-		self.assertEqual(rsc, RC.CREATED)
+		self.assertEqual(rsc, RC.CREATED, ae)
 
 		# delete it again
 		r, rsc = DELETE(f'{CSEURL}{CSERN}/{aeRN}', ORIGINATOR)
 		self.assertEqual(rsc, RC.DELETED, r)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	@unittest.skipIf(BINDING not in [ 'http', 'https' ], 'only for http')
+	def test_createAEContentTypeUnknownFail(self) -> None:
+		""" Create <AE> with a content-type header with unknown type (http only)"""
+		dct = 	{ 'm2m:ae' : {
+					'rn': aeRN,
+					'api': 'Nacme',
+				 	'rr': False,
+				 	'srv': [ RELEASEVERSION ]
+				}}
+		# Unknown type in Content-Type header field
+		ae, rsc = CREATE(cseURL, ORIGINATOREmpty, T.AE, dct, headers={'Content-Type' : 'application/vnd.onem2m-res+;ty=2'})
+		self.assertNotEqual(rsc, RC.CREATED, ae)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	@unittest.skipIf(BINDING not in [ 'http', 'https' ], 'only for http')
+	def test_createAEContentTypeNoneFail(self) -> None:
+		""" Create <AE> with a content-type header with no type (http only)"""
+		dct = 	{ 'm2m:ae' : {
+					'rn': aeRN,
+					'api': 'Nacme',
+				 	'rr': False,
+				 	'srv': [ RELEASEVERSION ]
+				}}
+		# No type in Content-Type header field
+		ae, rsc = CREATE(cseURL, ORIGINATOR, T.AE, dct, headers={'Content-Type' : ''})
+		self.assertNotEqual(rsc, RC.CREATED, ae)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	@unittest.skipIf(BINDING not in [ 'http', 'https' ], 'only for http')
+	def test_createAEAcceptGeneric(self) -> None:
+		""" Create <AE> with an Accept header with generic */* type (http only)"""
+		dct = 	{ 'm2m:ae' : {
+					'rn': aeRN,
+					'api': 'Nacme',
+				 	'rr': False,
+				 	'srv': [ RELEASEVERSION ]
+				}}
+		# Unknown type in Content-Type header field
+		ae, rsc = CREATE(cseURL, ORIGINATOREmpty, T.AE, dct, headers={'Accept' : '*/*'})
+		self.assertEqual(rsc, RC.CREATED, ae)
+
+		# delete it again
+		r, rsc = DELETE(f'{CSEURL}{CSERN}/{aeRN}', ORIGINATOR)
+		self.assertEqual(rsc, RC.DELETED, r)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	@unittest.skipIf(BINDING not in [ 'http', 'https' ], 'only for http')
+	def test_createAEAcceptWrongFail(self) -> None:
+		""" Create <AE> with an Accept header with wrong type (http only)"""
+		dct = 	{ 'm2m:ae' : {
+					'rn': aeRN,
+					'api': 'Nacme',
+				 	'rr': False,
+				 	'srv': [ RELEASEVERSION ]
+				}}
+		# Unknown type in Content-Type header field
+		ae, rsc = CREATE(cseURL, ORIGINATOREmpty, T.AE, dct, headers={'Accept' : 'application/vnd.onem2m-res+'})
+		self.assertNotEqual(rsc, RC.CREATED, ae)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -607,6 +682,79 @@ class TestMisc(unittest.TestCase):
 		self.assertEqual(len(r), 0, r)
 
 
+	#
+	#	Tests for resource names and types
+	#
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_resourceNameTypeMismatchFail(self) -> None:
+		""" Create a resource with mismatching name and type -> Fail """
+		dct = 	{ 'm2m:ae' : { 	# type:ignore [var-annotated]
+				}}
+		r, rsc = CREATE(cseURL, 'C', T.CNT, dct)	# type: ignore [arg-type]
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_fcntResourceNameTypeMismatchFail(self) -> None:
+		""" Create a fcnt resource with mismatching name and type -> Fail """
+		dct = 	{ 'm2m:foo' : { 	# type:ignore [var-annotated]
+				}}
+		r, rsc = CREATE(cseURL, ORIGINATOR, T.FCNT, dct)	# type: ignore [arg-type]
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+
+	#
+	#	Point-of-access URL tests
+	#
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createAEWithValidPOA(self) -> None:
+		""" Create an AE with a valid point-of-access URL """
+		dct = 	{ 'm2m:ae' : { 	# type:ignore [var-annotated]
+					'rn': aeRN,
+					'api': APPID,
+				 	'rr': False,
+				 	'srv': [ RELEASEVERSION ],
+					'poa': [ 'http://valid.url' ],
+				}}
+		r, rsc = CREATE(cseURL, 'C', T.AE, dct)
+		self.assertEqual(rsc, RC.CREATED, r)
+		_originator = findXPath(r, 'm2m:ae/aei')
+
+		# delete the AE again
+		r, rsc = DELETE(f'{cseURL}/{aeRN}', _originator)
+		self.assertEqual(rsc, RC.DELETED, r)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createAEWithInvalidPOAFail(self) -> None:
+		""" Create an AE with an invalid point-of-access URL -> Fail """
+
+		# Invalid URL
+		dct = 	{ 'm2m:ae' : { 	# type:ignore [var-annotated]
+					'rn': aeRN,
+					'api': APPID,
+				 	'rr': False,
+				 	'srv': [ RELEASEVERSION ],
+					'poa': [ 'invalid-url' ],
+				}}
+		r, rsc = CREATE(cseURL, 'C', T.AE, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+		# Unsupported scheme in the point-of-access URL
+		dct = 	{ 'm2m:ae' : { 	# type:ignore [var-annotated]
+					'rn': aeRN,
+					'api': APPID,
+				 	'rr': False,
+				 	'srv': [ RELEASEVERSION ],
+					'poa': [ 'invalid://url' ],
+				}}
+		r, rsc = CREATE(cseURL, 'C', T.AE, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+
 
 # TODO test for creating a resource with missing type parameter
 # TODO test json with comments
@@ -618,6 +766,13 @@ def run(testFailFast:bool) -> TestResult:
 	suite = unittest.TestSuite()
 	addTests(suite, TestMisc, [
 
+		# HTTP header tests
+		'test_createAEContentTypeWithSpacesHeader',
+		'test_createAEContentTypeUnknownFail',
+		'test_createAEContentTypeNoneFail',
+		'test_createAEAcceptGeneric',
+		'test_createAEAcceptWrongFail',
+
 		'test_checkHTTPRVI',
 		'test_checkHTTPRET',
 		'test_checkHTTPVSI',
@@ -625,6 +780,7 @@ def run(testFailFast:bool) -> TestResult:
 		'test_checkHTTPRETWrong',
 		'test_checkHTTPRETRelativeWrong',
 		'test_checkHTTPRVIWrongInRequest',
+
 		'test_createUnknownResourceTypeFail',
 		'test_createNoResourceTypeFail',
 		'test_sendNotificationToOwnCSEFail',
@@ -632,13 +788,13 @@ def run(testFailFast:bool) -> TestResult:
 		'test_updateEmpty',
 		'test_createAlphaResourceType',
 		'test_createWithWrongResourceType',
+		'test_createResourceInvalidRNFail',
 		'test_checkHTTPmissingOriginator',
 		'test_checkResponseOT',
 		'test_checkTargetRVI',
 		'test_validateListFail',
 		'test_resourceWithoutRN',
 		'test_subWithoutRN',
-		'test_createAEContentTypeWithSpacesHeader',
 		'test_retrieveCSEwithResourceTypeFail',
 		'test_tokenValidationFail',
 		'test_wrongRCNinUpdateFail',
@@ -661,6 +817,14 @@ def run(testFailFast:bool) -> TestResult:
 		'test_noResponseCreate',
 		'test_noResponseUpdate',
 		'test_noResponseDelete',
+
+		# Resource Names and Types
+		'test_resourceNameTypeMismatchFail',
+		'test_fcntResourceNameTypeMismatchFail',
+
+		# Point-of-access URL tests
+		'test_createAEWithValidPOA',
+		'test_createAEWithInvalidPOAFail',
 
 	])
 	

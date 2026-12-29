@@ -17,7 +17,7 @@ class Constants(object):
 	""" Various CSE and oneM2M constants """
 
 	
-	version	= '2026.05.3'
+	version	= '2026.12'
 	"""	ACME's release version """
 
 	logoColor = '#b42025'
@@ -35,6 +35,9 @@ class Constants(object):
 	copyright = '(c) 2026 by Andreas Kraft'
 	"""	ACME's copyright """
 
+	exampleDomain = 'acme.example.com'
+	"""	The example domain used in the default configuration """
+
 	#
 	#	Configuration files
 	#
@@ -44,6 +47,15 @@ class Constants(object):
 
 	defaultUserConfigFile = 'acme.ini'
 	""" The name of the INI file that contains the user-defined configuration settings """
+
+	configBackupDirectory = 'configbackup'
+	""" The name of the directory in the runtime directory that contains the configuration file backups """
+
+	configBackupStateFile = 'state.json'
+	""" The name of the file in a configuration backup directory that records the last uploaded configuration """
+
+	configBackupFile = 'config-{}.ini'
+	""" The name pattern of a numbered configuration file backup. 1 is the newest backup. """
 
 
 	#
@@ -145,9 +157,6 @@ class Constants(object):
 	attrRemoteID = '__remoteID__'			# When this is a resource from another CSE
 	""" Constant: Name of the `Resource` internal *__remoteID__* attribute. This attribute holds a list of the resource's announced variants. """
 
-	attrRiTyMapping = '__riTyMapping__'
-	""" Constant: Name of the 'Resource internal *__riTyMapping__* attribute. This attribute holds the mapping of resourceID's to resource types. """
-
 	attrRvi = '__rvi__'					# Request version indicator when created
 	""" Constant: Name of the `Resource` internal *__rvi__* attribute. This attribute holds the Release Version Indicator for which the resource was created. """
 
@@ -165,6 +174,13 @@ class Constants(object):
 
 	attrSubscriptionCounter = '__subCtr__'
 	""" Constant: Name of the `Resource` internal *__subCtr__* attribute. This attribute holds the subscription counter for a resource. """
+
+	attrTriggerRequestValidityTime = '__tgrTvt__'
+	""" Constant: Name of the `Resource` internal *__tgrTvt__* attribute. This attribute holds the TriggerRequest validity time converted to seconds. """
+
+	attrTriggerRequestAssignedNSE = '__tgrNse__'
+	""" Constant: Name of the `Resource` internal *__tgrNse__* attribute. This attribute holds the name of the NSE service 
+		handler plugin that has been assigned to handle the TriggerRequest. """
 
 
 	#
@@ -186,18 +202,32 @@ class Constants(object):
 
 
 	#
-	#	Internal CSE's startup delay
-	#
-
-	cseStartupDelay:float = 2.0
-	""" Internal CSE's startup delay. """
-
-
-	#
 	#	Network Coordination supported
 	#
 	networkCoordinationSupported = False
 	""" Network coordination supported by the CSE. """
+
+
+	#
+	#	Plugins related constants
+	#
+
+	# TriggerRequestManager plugins
+
+	tagTriggerRequestHandler = 'triggerRequestHandler'
+	""" The tag used to identify TriggerRequestHandler plugins. """
+
+	serviceEndpointAcceptsM2MExtID = 'acceptsM2MExtID'
+	""" The service endpoint used to check whether a TriggerRequest with a given M2M-Ext-ID is accepted by the NSE handler plugin. """
+
+	serviceEndpointSendTriggerRequest = 'sendTriggerRequest'
+	""" The service endpoint used to send a TriggerRequest to the NSE handler plugin. """
+
+	serviceEndpointCheckTriggerRequestStatus = 'checkTriggerRequestStatus'
+	""" The service endpoint used to check the status of a TriggerRequest with the NSE handler plugin. """
+
+	serviceEndpointTerminateTriggerRequest = 'terminateTriggerRequest'
+	""" The service endpoint used to terminate a TriggerRequest with the NSE handler plugin. """
 
 
 class RuntimeConstants(object):
@@ -287,3 +317,5 @@ class RuntimeConstants(object):
 	startupTime:float = None
 	"""	The time when the CSE was started. This is set during the startup process. """
 
+	isDebugMode:bool = False
+	"""	Indicator whether the CSE is running in debug mode. This is set during the startup process. """

@@ -47,6 +47,7 @@ class EventManager(HelpersEventManager):
 		self.addEvent('cseRestarted', runInBackground=False)			# After the CSE finished the reset
 		self.addEvent('logError')
 		self.addEvent('logWarning')
+		self.addEvent('backupFailed')									# A backup of the database or the configuration file failed
 		self.addEvent('registeredToRegistrarCSE')
 		self.addEvent('deregisteredFromRegistrarCSE')
 		self.addEvent('registreeCSEHasRegistered')

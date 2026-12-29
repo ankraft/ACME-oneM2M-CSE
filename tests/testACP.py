@@ -9,8 +9,8 @@
 
 import unittest, sys
 if '..' not in sys.path:
-	sys.path.append('..')
-from acmecse.etc.Types import Permission, ResourceTypes as T, ResponseStatusCode as RC
+	sys.path.insert(0, '..')
+from acmecse.etc.Types import JSON, Permission, ResourceTypes as T, ResponseStatusCode as RC
 from init import *
 
 ae1RN  = f'{aeRN}1'
@@ -27,17 +27,16 @@ class TestACP(unittest.TestCase):
 	acpORIGINATOR2 			= 'CtestOriginator2'
 	acpORIGINATOR3 			= 'CtestOriginator3'
 	acpORIGINATORWC 		= 'Canother*'
-	acpORIGINATORWC2		= 'Cyet*Originator'
-	
+	acpORIGINATORWCInvalid	= 'Cyet*Originator'	# Invalid: wildcard is not at the end of a segment
+
 	# Originators for wildcard tests
 	acpORIGINATORWCTest 	= 'CanotherOriginator'
-	acpORIGINATORWC2Test 	= 'CyetAnotherOriginator'
-	acpORIGINATORWC3Test 	= 'CyetAnother'	
+	acpORIGINATORWC3Test 	= 'CyetAnother'
 
-	ae 				= None
+	ae: JSON|None 	= None
 	originator 		= None
-	acp 			= None
-	grp 			= None
+	acp: JSON|None	= None
+	grp: JSON|None	= None
 
 	@classmethod
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -83,7 +82,7 @@ class TestACP(unittest.TestCase):
 		dct = 	{ "m2m:acp": {
 					"rn": acpRN,
 					"pv": {
-						"acr": [ { 	"acor": [ self.acpORIGINATOR, self.acpORIGINATOR2, self.acpORIGINATOR3, self.acpORIGINATORWC, self.acpORIGINATORWC2 ],
+						"acr": [ { 	"acor": [ self.acpORIGINATOR, self.acpORIGINATOR2, self.acpORIGINATOR3, self.acpORIGINATORWC ],
 									"acop": Permission.ALL
 								} ]
 					},
@@ -133,7 +132,7 @@ class TestACP(unittest.TestCase):
 		self.assertIsInstance(findXPath(r, 'm2m:acp/pv/acr/{0}/acor'), list)
 		self.assertIsNotNone(findXPath(r, 'm2m:acp/pv/acr/{0}/acor/{0}'))
 		self.assertIsInstance(findXPath(r, 'm2m:acp/pv/acr/{0}/acor/{0}'), str)
-		self.assertEqual(findXPath(r, 'm2m:acp/pv/acr/{0}/acor'), [ self.acpORIGINATOR, self.acpORIGINATOR2, self.acpORIGINATOR3, self.acpORIGINATORWC, self.acpORIGINATORWC2 ])
+		self.assertEqual(findXPath(r, 'm2m:acp/pv/acr/{0}/acor'), [ self.acpORIGINATOR, self.acpORIGINATOR2, self.acpORIGINATOR3, self.acpORIGINATORWC ])
 		self.assertIsNotNone(findXPath(r, 'm2m:acp/pv/acr/{0}/acop'))
 		self.assertIsInstance(findXPath(r, 'm2m:acp/pv/acr/{0}/acop'), int)
 		self.assertEqual(findXPath(r, 'm2m:acp/pv/acr/{0}/acop'), Permission.ALL)
@@ -216,6 +215,31 @@ class TestACP(unittest.TestCase):
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_updateAEACPIReferenceToNonACPFail(self) -> None:
+		"""	Update <AE> ACPI with reference to an existing non-<ACP> resource -> Fail """
+		self.assertIsNotNone(TestACP.ae)
+		dct =	{ 'm2m:ae': {
+					'acpi': [ findXPath(TestACP.ae, 'm2m:ae/ri') ]
+				}}
+		r, rsc = UPDATE(aeURL, self.acpORIGINATOR, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createCNTWithACPIReferenceToNonACPFail(self) -> None:
+		"""	Create <CNT> with ACPI reference to an existing non-<ACP> resource -> Fail """
+		self.assertIsNotNone(TestACP.ae)
+		dct = 	{ 'm2m:cnt' : {
+					'rn' : cntRN,
+					'acpi': [ findXPath(TestACP.ae, 'm2m:ae/ri') ]
+				}}
+		r, rsc = CREATE(aeURL, ORIGINATOR, T.CNT, dct)
+		if rsc == RC.CREATED:	# Clean up so that later tests are not affected
+			DELETE(cntURL, ORIGINATOR)
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
 	def test_updateAEACPIWrongOriginator(self) -> None:
 		"""	Update <AE> ACPI with third not allowed Originator -> Fail """
 		dct =	{ 'm2m:ae': {
@@ -249,19 +273,6 @@ class TestACP(unittest.TestCase):
 
 	
 	@unittest.skipIf(noCSE, 'No CSEBase')
-	def test_updateAElblWithWildCardOriginator2(self) -> None:
-		"""	Update <AE> LBL with wildcard Originator 2"""
-		dct =	{ 'm2m:ae': {
-					'lbl': [ '2Label' ]
-				}}
-		r, rsc = UPDATE(aeURL, self.acpORIGINATORWC2Test, dct)
-		self.assertEqual(rsc, RC.UPDATED)
-		self.assertIsNotNone(findXPath(r, 'm2m:ae/lbl'), r)
-		self.assertEqual(len(findXPath(r, 'm2m:ae/lbl')), 1, r)
-		self.assertIn('2Label', findXPath(r, 'm2m:ae/lbl'), 4)
-
-	
-	@unittest.skipIf(noCSE, 'No CSEBase')
 	def test_updateAElblWithWildCardOriginator3WrongFail(self) -> None:
 		"""	Update <AE> LBL with wrong wildcard Originator 3 -> Fail"""
 		dct =	{ 'm2m:ae': {
@@ -272,13 +283,231 @@ class TestACP(unittest.TestCase):
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPInvalidWildcardOriginatorFail(self) -> None:
+		"""	Create <ACP> with a wildcard not at the end of a segment -> Fail"""
+		dct = 	{ "m2m:acp": {
+					"rn": f'{acpRN}3',
+					"pv": {
+						"acr": [ { 	"acor": [ self.acpORIGINATORWCInvalid ],
+									"acop": Permission.ALL
+								} ]
+					},
+					"pvs": {
+						"acr": [ {
+							"acor": [ ORIGINATOR ],
+							"acop": Permission.ALL
+						} ]
+					},
+				}}
+		_, rsc = CREATE(cseURL, ORIGINATOR, T.ACP, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST)
+
+
+	#
+	#	originatorPattern validation: positive cases spanning all ID forms
+	#
+
+	def _createAndDeleteACPWithAcor(self, rn:str, acor:str) -> int:
+		"""	Helper: create an <ACP> with a single acor entry, assert success, then delete it again.
+
+			Args:
+				rn: The resource name to use for the throwaway <ACP>.
+				acor: The single accessControlOriginators entry to test.
+			Return:
+				The response status code of the CREATE request.
+		"""
+		dct = 	{ "m2m:acp": {
+					"rn": rn,
+					"pv": {
+						"acr": [ { 	"acor": [ acor ],
+									"acop": Permission.ALL
+								} ]
+					},
+					"pvs": {
+						"acr": [ {
+							"acor": [ ORIGINATOR ],
+							"acop": Permission.ALL
+						} ]
+					},
+				}}
+		r, rsc = CREATE(cseURL, ORIGINATOR, T.ACP, dct)
+		self.assertEqual(rsc, RC.CREATED, r)
+		DELETE(f'{cseURL}/{rn}', ORIGINATOR)	# Just delete it again. Ignore the result
+		return rsc
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPValidWildcardAllKeyword(self) -> None:
+		"""	Create <ACP> with the "all" keyword in acor """
+		self._createAndDeleteACPWithAcor(f'{acpRN}4', 'all')
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPValidWildcardCSERelative(self) -> None:
+		"""	Create <ACP> with a CSE-relative wildcard originator in acor """
+		self._createAndDeleteACPWithAcor(f'{acpRN}5', 'Cmyae*')
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPValidWildcardSPRelative(self) -> None:
+		"""	Create <ACP> with an SP-relative wildcard originator in acor """
+		self._createAndDeleteACPWithAcor(f'{acpRN}6', f'{CSEID}/C98*')
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPValidWildcardAbsolute(self) -> None:
+		"""	Create <ACP> with an absolute wildcard originator in acor """
+		self._createAndDeleteACPWithAcor(f'{acpRN}7', f'//{SPID}{CSEID}/C98*')
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPValidWildcardWholeSegment(self) -> None:
+		"""	Create <ACP> with a wildcard that is an entire segment on its own in acor """
+		self._createAndDeleteACPWithAcor(f'{acpRN}8', f'//*{CSEID}')
+
+
+	#
+	#	originatorPattern validation: negative cases
+	#
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPInvalidWildcardMidSegmentFail(self) -> None:
+		"""	Create <ACP> with a wildcard in the middle of a segment -> Fail """
+		dct = 	{ "m2m:acp": {
+					"rn": f'{acpRN}9',
+					"pv": {
+						"acr": [ { 	"acor": [ 'my*CSE' ],
+									"acop": Permission.ALL
+								} ]
+					},
+					"pvs": {
+						"acr": [ {
+							"acor": [ ORIGINATOR ],
+							"acop": Permission.ALL
+						} ]
+					},
+				}}
+		_, rsc = CREATE(cseURL, ORIGINATOR, T.ACP, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPInvalidWildcardDoubleFail(self) -> None:
+		"""	Create <ACP> with two consecutive wildcards -> Fail """
+		dct = 	{ "m2m:acp": {
+					"rn": f'{acpRN}10',
+					"pv": {
+						"acr": [ { 	"acor": [ 'my**' ],
+									"acop": Permission.ALL
+								} ]
+					},
+					"pvs": {
+						"acr": [ {
+							"acor": [ ORIGINATOR ],
+							"acop": Permission.ALL
+						} ]
+					},
+				}}
+		_, rsc = CREATE(cseURL, ORIGINATOR, T.ACP, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPInvalidWildcardEmptyOriginatorFail(self) -> None:
+		"""	Create <ACP> with an empty string as an acor entry -> Fail """
+		dct = 	{ "m2m:acp": {
+					"rn": f'{acpRN}11',
+					"pv": {
+						"acr": [ { 	"acor": [ '' ],
+									"acop": Permission.ALL
+								} ]
+					},
+					"pvs": {
+						"acr": [ {
+							"acor": [ ORIGINATOR ],
+							"acop": Permission.ALL
+						} ]
+					},
+				}}
+		_, rsc = CREATE(cseURL, ORIGINATOR, T.ACP, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPInvalidWildcardBackslashFail(self) -> None:
+		"""	Create <ACP> with a backslash before a wildcard, not at the end of a segment -> Fail
+
+			There is no escape handling for "*": a backslash is just an ordinary character,
+			so this is still a mid-segment wildcard.
+		"""
+		dct = 	{ "m2m:acp": {
+					"rn": f'{acpRN}12',
+					"pv": {
+						"acr": [ { 	"acor": [ 'Cmy\\*ae' ],
+									"acop": Permission.ALL
+								} ]
+					},
+					"pvs": {
+						"acr": [ {
+							"acor": [ ORIGINATOR ],
+							"acop": Permission.ALL
+						} ]
+					},
+				}}
+		_, rsc = CREATE(cseURL, ORIGINATOR, T.ACP, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPInvalidWildcardCharsetFail(self) -> None:
+		"""	Create <ACP> with a disallowed character (not a wildcard placement issue) -> Fail """
+		dct = 	{ "m2m:acp": {
+					"rn": f'{acpRN}14',
+					"pv": {
+						"acr": [ { 	"acor": [ 'my name' ],
+									"acop": Permission.ALL
+								} ]
+					},
+					"pvs": {
+						"acr": [ {
+							"acor": [ ORIGINATOR ],
+							"acop": Permission.ALL
+						} ]
+					},
+				}}
+		_, rsc = CREATE(cseURL, ORIGINATOR, T.ACP, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPInvalidWildcardInPVSFail(self) -> None:
+		"""	Create <ACP> with an invalid wildcard originator in pvs (not pv) -> Fail """
+		dct = 	{ "m2m:acp": {
+					"rn": f'{acpRN}13',
+					"pv": {
+						"acr": [ { 	"acor": [ ORIGINATOR ],
+									"acop": Permission.ALL
+								} ]
+					},
+					"pvs": {
+						"acr": [ {
+							"acor": [ 'my*CSE' ],
+							"acop": Permission.ALL
+						} ]
+					},
+				}}
+		_, rsc = CREATE(cseURL, ORIGINATOR, T.ACP, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
 	def test_updateACPEmptyPVSFail(self) -> None:
 		"""	Update <ACP> with empty PVS -> Fail """
 		dct = 	{ 'm2m:acp' : {	# type: ignore
 					'pvs' : {}
 				}}
-		acp, rsc = UPDATE(acpURL, self.acpORIGINATOR, dct)
-		self.assertEqual(rsc, RC.BAD_REQUEST)
+		r, rsc = UPDATE(acpURL, self.acpORIGINATOR, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -287,8 +516,8 @@ class TestACP(unittest.TestCase):
 		dct = 	{ 'm2m:acp' : {
 					'pvs' : None
 				}}
-		_, rsc = UPDATE(acpURL, self.acpORIGINATOR, dct)
-		self.assertEqual(rsc, RC.BAD_REQUEST)
+		r, rsc = UPDATE(acpURL, self.acpORIGINATOR, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -789,7 +1018,7 @@ class TestACP(unittest.TestCase):
 				}}
 		TestACP.grp, rsc = CREATE(cseURL, ORIGINATOR, T.GRP, dct)
 		grpRi = findXPath(TestACP.grp, 'm2m:grp/ri')
-		self.assertEqual(rsc, RC.CREATED)
+		self.assertEqual(rsc, RC.CREATED, TestACP.grp)
 
 		# ACP with pv/acr/acor to the grp
 		dct = 	{ "m2m:acp": {
@@ -1621,7 +1850,7 @@ class TestACP(unittest.TestCase):
 		
 		# Retrieve full resource -> Fail or OK, depending on authentication status
 		r, rsc = RETRIEVE(cntURL, 'Cae1')
-		self.assertEqual(rsc, expectedStatus, str(r) + '\n\n[red]Is the CSE configured to use authentication?[/red]')
+		self.assertEqual(rsc, expectedStatus, str(r) + '\n\n[red]Is the CSE configured to use authentication?\nIf not, then switch off authentication for the tests in the config file.[/red]')
 
 		# Delete the AE+ACP+CNT again
 		_, rsc = DELETE(f'{aeURL}', TestACP.originator)
@@ -1742,6 +1971,157 @@ class TestACP(unittest.TestCase):
 		self.assertEqual(rsc, RC.DELETED)
 
 
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_retrieveCINwithInheritedACAPartial(self) -> None:
+		"""	RETRIEVE a <CIN> that inherits an ACP with aca from its parent <CNT>: full -> Fail, partial -> OK """
+
+		DELETE(aeURL, ORIGINATOR)
+		dct = 	{ 'm2m:ae' : {
+			'rn': aeRN, 
+			'api': APPID,
+			'rr': False,
+			'srv': [ RELEASEVERSION ],
+		}}
+		TestACP.ae, rsc = CREATE(cseURL, 'C', T.AE, dct)
+		self.assertEqual(rsc, RC.CREATED)
+		TestACP.originator = findXPath(TestACP.ae, 'm2m:ae/aei')
+
+		dct = 	{ 'm2m:acp': {
+					'rn': acpRN,
+					'pv': {							
+						'acr': [ {
+							'acor': [ 'Cae1' ],	# different originator
+							'acop': Permission.RETRIEVE,
+							'aca': [ 'con', 'lbl' ]
+						}, {
+							'acor': [ TestACP.originator ],	# the AE may create the CIN
+							'acop': Permission.ALL,
+						} ],
+					},
+					'pvs': { 
+						'acr': [ {
+							'acor': [ TestACP.originator ],
+							'acop': Permission.ALL,
+						} ]
+					},
+				}}
+		r, rsc = CREATE(aeURL, TestACP.originator, T.ACP, dct)
+		self.assertEqual(rsc, RC.CREATED, r)
+		acpRi = findXPath(r, 'm2m:acp/ri')
+
+		# Create a CNT with the ACP, and a CIN under it. The CIN inherits the access control from the CNT
+		dct = 	{ 'm2m:cnt' : {
+					'rn': cntRN,
+					'acpi': [ acpRi ]
+				}}
+		r, rsc = CREATE(aeURL, TestACP.originator, T.CNT, dct)
+		self.assertEqual(rsc, RC.CREATED, r)
+		dct = 	{ 'm2m:cin' : {
+					'rn': cinRN,
+					'con': 'test',
+					'lbl': [ 'test' ]
+				}}
+		r, rsc = CREATE(cntURL, TestACP.originator, T.CIN, dct)
+		self.assertEqual(rsc, RC.CREATED, r)
+
+		# Retrieve full resource -> Fail, because not all attributes are allowed
+		r, rsc = RETRIEVE(f'{cntURL}/{cinRN}', 'Cae1')
+		self.assertEqual(rsc, RC.ORIGINATOR_HAS_NO_PRIVILEGE, r)
+
+		# Retrieve only con -> OK
+		r, rsc = RETRIEVE(f'{cntURL}/{cinRN}?atrl=con', 'Cae1')
+		self.assertEqual(rsc, RC.OK, r)
+		self.assertEqual(findXPath(r, 'm2m:cin/con'), 'test', r)
+
+		# Delete the AE+ACP+CNT+CIN again
+		_, rsc = DELETE(f'{aeURL}', TestACP.originator)
+		self.assertEqual(rsc, RC.DELETED)
+
+
+	#
+	#	Invalid accessControlWindow (actw) cron patterns.
+	#	These test that actw is validated. The cron format itself is tested in testSCH.
+	#
+
+	def _createACPWithACTW(self, actw: list[str], inPVS: bool = False) -> int:
+		"""	Create an <ACP> under the CSEBase with an accessControlWindow, either in *pv* or in *pvs*.
+			If the CREATE succeeds unexpectedly, the <ACP> is deleted again.
+
+			Args:
+				actw: The accessControlWindow patterns.
+				inPVS: Add the accessControlWindow to the *pvs* instead of the *pv*.
+
+			Return:
+				The response status code of the CREATE request.
+		"""
+		acr = { 'acor': [ 'Cae1' ],
+				'acop': Permission.RETRIEVE,
+				'acco': [ { 'actw': actw } ]
+			  }
+		dct = 	{ 'm2m:acp': {
+					'rn': f'{acpRN}ACTW',
+					'pv': {
+						'acr': [ { 'acor': [ ORIGINATOR ], 'acop': Permission.ALL } if inPVS else acr ]
+					},
+					'pvs': {
+						'acr': [ { 'acor': [ ORIGINATOR ], 'acop': Permission.ALL } ] + ([ acr ] if inPVS else [])
+					},
+				}}
+		r, rsc = CREATE(cseURL, ORIGINATOR, T.ACP, dct)
+		if rsc == RC.CREATED:
+			DELETE(f'{cseURL}/{acpRN}ACTW', ORIGINATOR)
+		return rsc
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPInvalidACTWTooFewFieldsFail(self) -> None:
+		"""	Create <ACP> with an actw cron pattern with 6 instead of 7 fields -> Fail """
+		self.assertEqual(self._createACPWithACTW([ '* * 8-18 * * *' ]), RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPInvalidACTWSecondPatternFail(self) -> None:
+		"""	Create <ACP> with a valid and an invalid actw cron pattern -> Fail """
+		self.assertEqual(self._createACPWithACTW([ '* * * * * * *', '* * 8-18 * * *' ]), RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createACPInvalidACTWInPVSFail(self) -> None:
+		"""	Create <ACP> with an invalid actw cron pattern in the pvs -> Fail """
+		self.assertEqual(self._createACPWithACTW([ '* * 8-18 * * *' ], inPVS=True), RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_updateACPInvalidACTWFail(self) -> None:
+		"""	Update <ACP> with an invalid actw cron pattern -> Fail """
+		dct = 	{ 'm2m:acp': {
+					'rn': f'{acpRN}ACTW',
+					'pv': {
+						'acr': [ { 'acor': [ 'Cae1' ], 'acop': Permission.RETRIEVE } ]
+					},
+					'pvs': {
+						'acr': [ { 'acor': [ ORIGINATOR ], 'acop': Permission.ALL } ]
+					},
+				}}
+		r, rsc = CREATE(cseURL, ORIGINATOR, T.ACP, dct)
+		self.assertEqual(rsc, RC.CREATED, r)
+
+		dct = 	{ 'm2m:acp': {
+					'pv': {
+						'acr': [ { 'acor': [ 'Cae1' ], 
+								   'acop': Permission.RETRIEVE,
+								   'acco': [ { 'actw': [ '* * 8-18 * * *' ] } ]
+								} ]
+					},
+				}}
+		r, rscUpdate = UPDATE(f'{cseURL}/{acpRN}ACTW', ORIGINATOR, dct)
+
+		# Delete the ACP before checking the result, so that it doesn't remain when the UPDATE succeeds
+		_, rsc = DELETE(f'{cseURL}/{acpRN}ACTW', ORIGINATOR)
+		self.assertEqual(rsc, RC.DELETED)
+		self.assertEqual(rscUpdate, RC.BAD_REQUEST, r)
+
+
 # TODO reference a non-acp resource in acpi
 # TODO acod/specialization
 
@@ -1761,21 +2141,38 @@ def run(testFailFast:bool) -> TestResult:
 		'test_attributesACP',
 		'test_updateACP',
 		'test_updateACPwrongOriginator',
-		'test_updateACPEmptyPVSFail',
-		'test_updateACPNoPVSFail',
 		'test_addACPtoAE',
 		'test_updateAEACPIWrong',
 		'test_updateAEACPIWrong2',
+		'test_updateAEACPIReferenceToNonACPFail',
+		'test_createCNTWithACPIReferenceToNonACPFail',
 		'test_updateAEACPIWrongOriginator',
 		'test_updateAEACPIOtherOriginator',
 
 		# wildcard tests
 		'test_updateAElblWithWildCardOriginator',
-		'test_updateAElblWithWildCardOriginator2',
 		'test_updateAElblWithWildCardOriginator3WrongFail',
+		'test_createACPInvalidWildcardOriginatorFail',
+
+		# originatorPattern validation: positive cases
+		'test_createACPValidWildcardAllKeyword',
+		'test_createACPValidWildcardCSERelative',
+		'test_createACPValidWildcardSPRelative',
+		'test_createACPValidWildcardAbsolute',
+		'test_createACPValidWildcardWholeSegment',
+
+		# originatorPattern validation: negative cases
+		'test_createACPInvalidWildcardMidSegmentFail',
+		'test_createACPInvalidWildcardDoubleFail',
+		'test_createACPInvalidWildcardEmptyOriginatorFail',
+		'test_createACPInvalidWildcardBackslashFail',
+		'test_createACPInvalidWildcardCharsetFail',
+		'test_createACPInvalidWildcardInPVSFail',
 
 		'test_createACPNoPVSFail',
 		'test_createACPEmptyPVSFail',
+		'test_updateACPEmptyPVSFail',
+		'test_updateACPNoPVSFail',
 
 		'test_createCNTwithNoACPI',
 		'test_retrieveCNTwithNoACPI',
@@ -1828,6 +2225,7 @@ def run(testFailFast:bool) -> TestResult:
 		'test_createACPwithACACREATECnt',
 		'test_createACPwithACAUPDATECntFail',
 		'test_createACPwithACAUPDATECnt',
+		'test_retrieveCINwithInheritedACAPartial',
 
 		# ACP with acaf tests
 		'test_createACPwithACAFRetrieveCnt',
@@ -1835,6 +2233,12 @@ def run(testFailFast:bool) -> TestResult:
 		# ACP with accessControlWindow
 		'test_createACPwithACTWRetrieveCnt',
 		'test_createACPwithACTWRetrieveCntFail',
+
+		# Invalid accessControlWindow cron patterns. The format itself is tested in testSCH
+		'test_createACPInvalidACTWTooFewFieldsFail',
+		'test_createACPInvalidACTWSecondPatternFail',
+		'test_createACPInvalidACTWInPVSFail',
+		'test_updateACPInvalidACTWFail',
 	])
 
 	# Run tests

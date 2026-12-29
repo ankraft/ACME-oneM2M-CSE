@@ -10,7 +10,7 @@
 import unittest, sys
 import isodate
 if '..' not in sys.path:
-	sys.path.append('..')
+	sys.path.insert(0, '..')
 from init import *
 from acmecse.etc.Types import ResourceTypes as T, ResponseStatusCode as RC, BeaconCriteria
 
@@ -228,6 +228,7 @@ def run(testFailFast:bool) -> TestResult:
 		'test_createTSBBcniDefault',
 		'test_createTSBBcntDefault',
 		'test_createTSBPeriodic',
+		'test_createTSBBcntNoBcnrFail',
 	])
 
 	# Run the tests

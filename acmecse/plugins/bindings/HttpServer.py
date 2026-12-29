@@ -25,7 +25,7 @@ import isodate
 from acmecse.etc.Constants import Constants
 from acmecse.etc.Types import ReqResp, RequestType, Result, ResponseStatusCode, JSON, LogLevel, RequestCredentials, AuthorizationResult
 from acmecse.etc.Types import Operation, CSERequest, ContentSerializationType, DesiredIdentifierResultType, ResponseType, ResultContentType
-from acmecse.etc.ResponseStatusCodes import INTERNAL_SERVER_ERROR, BAD_REQUEST, REQUEST_TIMEOUT, TARGET_NOT_REACHABLE, ResponseException
+from acmecse.etc.ResponseStatusCodes import INTERNAL_SERVER_ERROR, BAD_REQUEST, REQUEST_TIMEOUT, TARGET_NOT_REACHABLE, ResponseException, UNSUPPORTED_MEDIA_TYPE
 from acmecse.etc.IDUtils import uniqueRI, toSPRelative, isCSERelative
 from acmecse.etc.Utils import renameThread, getThreadName, isURL, getAuthFromUrl, normalizeURL
 from acmecse.etc.Constants import RuntimeConstants as RC
@@ -85,6 +85,8 @@ class HttpServer(object):
 		'serverID',
 		'_responseHeaders',
 		'httpActor',
+		'session',
+		'operation2method',
 	)
 	""" The slots for the HttpServer class to optimize memory usage. """
 
@@ -110,15 +112,50 @@ class HttpServer(object):
 		self.httpActor:Optional[BackgroundWorker] = None
 		""" The background worker for the HTTP server. """
 
-		# Disable most logs from requests and urllib3 library 
+		# Disable most logs from requests and urllib3 library
 		logging.getLogger("requests").setLevel(LogLevel.WARNING)
 		logging.getLogger("urllib3").setLevel(LogLevel.WARNING)
+
+
+	def _createSession(self) -> None:
+		"""	Create (or recreate) the persistent session used for outgoing HTTP requests,
+			and the operation-to-method mapping that uses it.
+
+			Closes a previously created session first, as a safeguard in case this is
+			ever called again without an explicit close in between (normally `pause()`
+			already closes the session before this is called again from `unpause()`).
+		"""
+		if getattr(self, 'session', None):
+			self.session.close()	# type:ignore[has-type]
+
+		self.session = requests.Session()
+		""" The persistent session for outgoing HTTP requests. """
+
+		adapter = requests.adapters.HTTPAdapter(pool_connections=Configuration.http_connectionPoolConnections,
+												 pool_maxsize=Configuration.http_connectionPoolMaxSize)
+		self.session.mount('http://', adapter)
+		self.session.mount('https://', adapter)
+
+		self.operation2method = {
+			Operation.CREATE	: self.session.post,
+			Operation.RETRIEVE	: self.session.get,
+			Operation.UPDATE 	: self.session.put,
+			Operation.DELETE 	: self.session.delete,
+			Operation.NOTIFY 	: self.session.post,
+			Operation.DISCOVERY	: self.session.get,
+		}
+		""" A mapping of operations to the corresponding HTTP methods. """
 
 
 	@start
 	def run(self) -> None:
 		"""	Run the http server in a separate thread.
 		"""
+
+		# Create the session for outgoing requests. This must happen here (not in
+		# init()), since init() runs before configure()/validate(), and the pool
+		# size settings it needs aren't populated yet at that point.
+		self._createSession()
 
 		# Initialize the http server
 		# Meaning defaults are automatically provided.
@@ -132,7 +169,7 @@ class HttpServer(object):
 		if Configuration.http_cors_enable:
 			logging.getLogger('flask_cors').level = logging.DEBUG	# switch on flask-cors internal logging
 			L.isInfo and L.log('CORS is enabled for the HTTP server.')
-			CORS(self.flaskApp, resources=Configuration.http_cors_resources)
+			CORS(self.flaskApp, resources=Configuration.http_cors_resources)	# type:ignore[arg-type]
 		else:
 			L.isDebug and L.logDebug('CORS is NOT enabled for the HTTP server.')
 
@@ -163,14 +200,22 @@ class HttpServer(object):
 		"""
 		L.isInfo and L.log('HttpServer shut down')
 		self.isStopped = True
+		self.session.close()
 	
 
 	@pause
 	def pause(self) -> None:
 		"""	Stop handling requests.
+
+			This is also called while the CSE's state is being reset (eg. the database
+			purged, remote CSE registrations rebuilt), so the persistent session for
+			outgoing requests is closed here as well - any connections it holds may no
+			longer be valid once the CSE's own state has changed underneath them. It is
+			re-created in `unpause()`.
 		"""
 		L.isInfo and L.log('HttpServer paused')
 		self.isStopped = True
+		self.session.close()
 		
 	
 	@unpause
@@ -179,6 +224,7 @@ class HttpServer(object):
 		"""
 		L.isInfo and L.log('HttpServer unpaused')
 		self.isStopped = False
+		self._createSession()
 
 	
 	def _run(self) -> None:
@@ -331,7 +377,7 @@ class HttpServer(object):
 			Args:
 				path: The path of the request.
 		"""
-		if (authResult := self.handleAuthentication()) == AuthorizationResult.UNAUTHORIZED:
+		if (authResult := self.authenticate()) == AuthorizationResult.UNAUTHORIZED:
 			return Response(status=401)
 		L.enableScreenLogging and renameThread('HT_R')
 		eventManager.httpRetrieve()
@@ -344,7 +390,7 @@ class HttpServer(object):
 			Args:
 				path: The path of the request.
 		"""
-		if (authResult := self.handleAuthentication()) == AuthorizationResult.UNAUTHORIZED:
+		if (authResult := self.authenticate()) == AuthorizationResult.UNAUTHORIZED:
 			return Response(status=401)
 		if self._hasContentType():
 			L.enableScreenLogging and renameThread('HT_C')
@@ -362,7 +408,7 @@ class HttpServer(object):
 			Args:
 				path: The path of the request.
 		"""
-		if (authResult := self.handleAuthentication()) == AuthorizationResult.UNAUTHORIZED:
+		if (authResult := self.authenticate()) == AuthorizationResult.UNAUTHORIZED:
 			return Response(status=401)
 		L.enableScreenLogging and renameThread('HT_U')
 		eventManager.httpUpdate()
@@ -375,7 +421,7 @@ class HttpServer(object):
 			Args:
 				path: The path of the request.
 		"""
-		if (authResult := self.handleAuthentication()) == AuthorizationResult.UNAUTHORIZED:
+		if (authResult := self.authenticate()) == AuthorizationResult.UNAUTHORIZED:
 			return Response(status=401)
 		L.enableScreenLogging and renameThread('HT_D')
 		eventManager.httpDelete()
@@ -388,7 +434,7 @@ class HttpServer(object):
 			Args:
 				path: The path of the request.
 		"""
-		if (authResult := self.handleAuthentication()) == AuthorizationResult.UNAUTHORIZED:
+		if (authResult := self.authenticate()) == AuthorizationResult.UNAUTHORIZED:
 			return Response(status=401)
 		if request.environ.get('SERVER_PROTOCOL') != 'HTTP/1.0':
 			return Response(L.logWarn('PATCH method is only allowed for HTTP/1.0. Rejected.'), status=405)
@@ -401,17 +447,6 @@ class HttpServer(object):
 	#
 	#	Send HTTP requests
 	#
-
-	operation2method = {
-		Operation.CREATE	: requests.post,
-		Operation.RETRIEVE	: requests.get,
-		Operation.UPDATE 	: requests.put,
-		Operation.DELETE 	: requests.delete,
-		Operation.NOTIFY 	: requests.post,
-		Operation.DISCOVERY	: requests.get,
-	}
-	""" A mapping of operations to the corresponding HTTP methods. """
-
 
 	def sendHttpRequest(self, request:CSERequest, url:str, ignoreResponse:bool) -> Result:
 		"""	Send an http request.
@@ -585,9 +620,12 @@ class HttpServer(object):
 	#	Handle authentication
 	#
 
-	def handleAuthentication(self) -> AuthorizationResult:
+	def authenticate(self, id: Optional[str] = None) -> AuthorizationResult:
 		"""	Handle the authentication for the current request.
 
+			Args:
+				id: The authentication identifier (token or username), if available.
+		
 			Return:
 				Enum value for the authentication result.
 
@@ -611,6 +649,9 @@ class HttpServer(object):
 			if not self.security.validateHttpBasicAuth(parameters['username'], parameters['password']):
 				L.isWarn and L.logWarn(f'Invalid username or password for basic authentication: {parameters["username"]}')
 				return False
+			if id and parameters['username'] != id:
+				L.isWarn and L.logWarn(f'Username does not match the expected id')
+				return False
 			return True
 		
 
@@ -631,6 +672,9 @@ class HttpServer(object):
 				return True
 			if not self.security.validateHttpTokenAuth(token):
 				L.isWarn and L.logWarn(f'Invalid token for token authentication: {token}')
+				return False
+			if id and token != id:
+				L.isWarn and L.logWarn(f'Token does not match the expected id')
 				return False
 			return True
 
@@ -808,7 +852,7 @@ class HttpServer(object):
 		# parse and extract content-type header
 		if contentType := request.content_type:
 			if not contentType.startswith(tuple(ContentSerializationType.supportedContentSerializations())):
-				contentType = None
+				raise UNSUPPORTED_MEDIA_TYPE(L.logWarn(f'Content-Type "{contentType}" is not supported by the CSE'), data = cseRequest)
 			else:
 				p  = contentType.partition(';')		# always returns a 3-tuple
 				contentType = p[0] 					# only the content-type without the resource type
@@ -816,16 +860,21 @@ class HttpServer(object):
 				if len(t) > 0:
 					try:
 						req['ty'] = int(t)			# Here we found the type for CREATE requests
-					except:
-						raise BAD_REQUEST(L.logWarn(f'resource type must be an integer: {t}'), data = cseRequest)
+					except Exception as e:
+						raise BAD_REQUEST(L.logWarn(f'resource type must be an integer: {t}'), data=cseRequest) from e
 
 		# Get the media type from the content-type header
 		cseRequest.ct = ContentSerializationType.getType(contentType, default = RC.defaultSerialization)
 
 		# parse accept header. Ignore */* and variants thereof
 		cseRequest.httpAccept = []
-		for h in _headers.getlist('accept'):
-			cseRequest.httpAccept.extend([ a.strip() for a in h.split(',') if not a.startswith('*/*')])
+		for h in (_al := _headers.getlist('accept')):
+			cseRequest.httpAccept.extend([	_x 
+								 			for x in h.split(',') 
+											if (_x := x.strip()) in ContentSerializationType.supportedContentSerializations() ])
+		# any accept header found, but none of the supported content types
+		if _al and '*/*' not in _al and not cseRequest.httpAccept: 
+			raise UNSUPPORTED_MEDIA_TYPE(L.logWarn(f'Accept header "{_al}" does not contain any supported content type'), data=cseRequest)
 
 		# Copy the request arguments into an own multi-dict
 		_args = MultiDict()	
@@ -840,10 +889,10 @@ class HttpServer(object):
 		try:
 			self.requestManager.fillAndValidateCSERequest(cseRequest)
 		except REQUEST_TIMEOUT as e:
-			raise e
+			raise
 		except ResponseException as e:
 			e.dbg = f'invalid arguments/attributes: {e.dbg}'
-			raise e
+			raise
 
 		# Here, if everything went okay so far, we have a request to the CSE
 		return Result(request = cseRequest)
@@ -880,6 +929,8 @@ class HttpServer(object):
 		config.http_root = parser.get('http', 'root', fallback='')
 		config.http_externalRoot = parser.get('http', 'externalRoot', fallback=config.http_root)
 		config.http_timeout = parser.getfloat('http', 'timeout', fallback=10.0)
+		config.http_connectionPoolConnections = parser.getint('http', 'connectionPoolConnections', fallback=10)
+		config.http_connectionPoolMaxSize = parser.getint('http', 'connectionPoolMaxSize', fallback=10)
 
 		#	HTTP Server CORS
 		config.http_cors_enable = parser.getboolean('http.cors', 'enable', fallback=False)
@@ -937,12 +988,12 @@ class HttpServer(object):
 		# Just in case: check the URL's (http, ws)
 		if config.http_security_useTLS:
 			if config.http_address.startswith('http:'):
-				Configuration._warning(r'Changing "http" to "https" in [i]\[http]:address[/i]')
+				Configuration._warning(r'Changing "http" to "https" in [b u]\[http]:address[/b u]')
 				config.http_address = config.http_address.replace('http:', 'https:')
 			# registrar might still be accessible via another protocol
 		else: 
 			if config.http_address.startswith('https:'):
-				Configuration._warning(r'Changing "https" to "http" in [i]\[http]:address[/i]')
+				Configuration._warning(r'Changing "https" to "http" in [b u]\[http]:address[/b u]')
 				config.http_address = config.http_address.replace('https:', 'http:')
 			# registrar might still be accessible via another protocol
 
@@ -953,6 +1004,10 @@ class HttpServer(object):
 			raise ConfigurationError(fr'Invalid hostname or IP address for [i]\[http]:listenIF[/i]: {config.http_listenIF}')
 		if config.http_timeout < 0.0:
 			raise ConfigurationError(fr'Invalid timeout value for [i]\[http]:timeout[/i]: {config.http_timeout}')
+		if config.http_connectionPoolConnections < 1:
+			raise ConfigurationError(r'[i]\[http]:connectionPoolConnections[/i] must be > 0')
+		if config.http_connectionPoolMaxSize < 1:
+			raise ConfigurationError(r'[i]\[http]:connectionPoolMaxSize[/i] must be > 0')
 		
 		# HTTP TLS & certificates
 		if not config.http_security_useTLS:	# clear certificates configuration if not in use
@@ -976,7 +1031,7 @@ class HttpServer(object):
 
 		# HTTP CORS
 		if config.http_cors_enable and not config.http_security_useTLS:
-			Configuration._warning(r'[i]\[http.security].useTLS[/i] (https) should be enabled when [i]\[http.cors].enable[/i] is enabled.')
+			Configuration._warning(r'[b u]\[http.security].useTLS[/b u] (https) should be enabled when [b u]\[http.cors].enable[/b u] is enabled.')
 
 		# HTTP authentication
 		if config.http_security_enableBasicAuth and not config.http_security_basicAuthFile:

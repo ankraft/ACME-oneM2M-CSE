@@ -8,10 +8,11 @@
 #
 
 import unittest, sys
+
 if '..' not in sys.path:
-	sys.path.append('..')
+	sys.path.insert(0, '..')
 from acmecse.etc.Types import NotificationEventType as NET, ResourceTypes as T, NotificationContentType, ResponseStatusCode as RC
-from acmecse.etc.Types import Operation
+from acmecse.etc.Types import JSON, Operation, Permission
 from init import *
 
 numberOfBatchNotifications = 5
@@ -20,19 +21,19 @@ durationForBatchNotificationsISO8601 = 'PT2S'
 
 class TestSUB(unittest.TestCase):
 
-	ae 				= None
-	aeNoPoa 		= None
-	aePoa 			= None
-	originator 		= None
-	originatorPoa 	= None
-	cnt 			= None
-	cntRI 			= None
-	ae2URL 			= None
-	aePOAURL		= None
-	ae2Originator	= None
-	excSub 			= None
-	sub 			= None
-	ts 				= None
+	ae: JSON|None 				= None
+	aeNoPoa: JSON|None 			= None
+	aePoa: JSON|None 			= None
+	originator: str|None 		= None
+	originatorPoa: str|None 	= None
+	cnt: JSON|None 				= None
+	cntRI: str|None 			= None
+	ae2URL: str|None 			= None
+	aePOAURL: str|None			= None
+	ae2Originator: str|None		= None
+	excSub: JSON|None 			= None
+	sub: JSON|None 				= None
+	ts: JSON|None 				= None
 
 	@classmethod
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -269,6 +270,7 @@ class TestSUB(unittest.TestCase):
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/ty'), T.CNT)
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/rn'), cntRN)
 		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/cr'), lastNotification)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 
@@ -291,6 +293,7 @@ class TestSUB(unittest.TestCase):
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cin/ty'), T.CIN)
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cin/con'), 'aValue')
 		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/cr'), lastNotification)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -303,6 +306,7 @@ class TestSUB(unittest.TestCase):
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/sud'))
 		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/cr'), lastNotification)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 
@@ -334,6 +338,7 @@ class TestSUB(unittest.TestCase):
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/sud'))
 		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/cr'), lastNotification)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -372,6 +377,7 @@ class TestSUB(unittest.TestCase):
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/vrq'))
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/sur').endswith(findXPath(r, 'm2m:sub/ri')))
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -380,7 +386,7 @@ class TestSUB(unittest.TestCase):
 		dct = 	{ 'm2m:cnt' : {
 					'lbl' : [ 'bTag' ]
  				}}
-		_, rsc = UPDATE(cntURL, TestSUB.originator, dct)
+		r, rsc = UPDATE(cntURL, TestSUB.originator, dct)
 		self.assertEqual(rsc, RC.UPDATED)
 
 		# Check notification
@@ -390,6 +396,8 @@ class TestSUB(unittest.TestCase):
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/lbl'), [ 'bTag'])
 		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/ty'))
 		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/cr'), lastNotification)
+		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
+		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/sut'), f'{CSERN}/{aeRN}/{cntRN}')
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -408,6 +416,8 @@ class TestSUB(unittest.TestCase):
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/lbl'), [ 'bTag'])
 		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/ty'))
 		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/cr'), lastNotification)
+		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
+		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/sut'), f'{CSERN}/{aeRN}/{cntRN}')
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -430,6 +440,7 @@ class TestSUB(unittest.TestCase):
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/vrq'))
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/sur').endswith(findXPath(r, 'm2m:sub/ri')))
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -447,6 +458,7 @@ class TestSUB(unittest.TestCase):
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:uri'))
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:uri').endswith(findXPath(cnt, 'm2m:cnt/ri')))
 		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/cr'), lastNotification)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -476,6 +488,7 @@ class TestSUB(unittest.TestCase):
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/vrq'))
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/sur').endswith(findXPath(r, 'm2m:sub/ri')))
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -515,6 +528,7 @@ class TestSUB(unittest.TestCase):
 		self.assertEqual(len(findXPath(lastNotification, 'm2m:agn')), 1)
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:agn/m2m:sgn/{0}/nev/rep/m2m:cnt/lbl'))
 		self.assertEqual(findXPath(lastNotification, 'm2m:agn/m2m:sgn/{0}/nev/rep/m2m:cnt/lbl/{0}'), '99')
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -544,6 +558,7 @@ class TestSUB(unittest.TestCase):
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/vrq'))
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/sur').endswith(findXPath(r, 'm2m:sub/ri')))
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -558,7 +573,7 @@ class TestSUB(unittest.TestCase):
 			_, rsc = UPDATE(cntURL, TestSUB.originator, dct)
 			self.assertEqual(rsc, RC.UPDATED)
 		lastNotification = getLastNotification()	# Notifications should not have arrived yes
-		self.assertIsNone(lastNotification)
+		self.assertIsNone(lastNotification)			# ATTENTION This may fail on slow systems or slow connections because the requests above took too long
 		self.assertIsNone(findXPath(lastNotification, 'm2m:agn'))
 
 		testSleep(durationForBatchNotifications * 2) 	# wait a moment
@@ -594,9 +609,11 @@ class TestSUB(unittest.TestCase):
 		self.assertEqual(rsc, RC.CREATED)
 		self.assertIsNotNone(findXPath(r, 'm2m:sub/enc/atr'))
 		self.assertEqual(findXPath(r, 'm2m:sub/enc/atr'), [ 'lbl' ])
+		
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/vrq'))
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/sur').endswith(findXPath(r, 'm2m:sub/ri')))
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -613,6 +630,7 @@ class TestSUB(unittest.TestCase):
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/nev/rep'))
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt'))
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/lbl'), [ 'hello'])
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -669,9 +687,11 @@ class TestSUB(unittest.TestCase):
 		self.assertEqual(findXPath(r, 'm2m:sub/bn/num'), numberOfBatchNotifications)
 		self.assertIsNotNone(findXPath(r, 'm2m:sub/ln'))
 		self.assertEqual(findXPath(r, 'm2m:sub/ln'), True)
+		
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/vrq'))
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/sur').endswith(findXPath(r, 'm2m:sub/ri')))
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -686,9 +706,11 @@ class TestSUB(unittest.TestCase):
 		lastNotification = getLastNotification(wait = notificationDelay)
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:agn/m2m:sgn'))
 		self.assertEqual(len(findXPath(lastNotification, 'm2m:agn/m2m:sgn')), 1)	 # ... but expecting only one
+		
 		lastNotificationHeaders = getLastNotificationHeaders()
 		self.assertIsNotNone(lastNotificationHeaders[C.hfEC])
 		self.assertEqual(lastNotificationHeaders[C.hfEC], '4') # 'latest'
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -717,9 +739,11 @@ class TestSUB(unittest.TestCase):
 		self.assertEqual(rsc, RC.CREATED)
 		self.assertIsNotNone(findXPath(r, 'm2m:sub/enc/chty'))
 		self.assertEqual(findXPath(r, 'm2m:sub/enc/chty'), [ T.CNT ])
+		
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/vrq'))
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/sur').endswith(findXPath(r, 'm2m:sub/ri')))
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -744,10 +768,13 @@ class TestSUB(unittest.TestCase):
 				}}
 		TestSUB.cnt, rsc = CREATE(cntURL, TestSUB.originator, T.CNT, dct)
 		self.assertEqual(rsc, RC.CREATED)
+
 		lastNotification = getLastNotification(wait = notificationDelay)
 		self.assertIsNotNone(lastNotification, lastNotification)		# this must have caused a notification
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/rn'))
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/rn'), f'{cntRN}Sub')
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
+
 		_, rsc = DELETE(f'{cntURL}/{cntRN}Sub', TestSUB.originator)	# delete the sub-cnt
 		self.assertEqual(rsc, RC.DELETED)
 
@@ -786,8 +813,10 @@ class TestSUB(unittest.TestCase):
 				}}
 		r, rsc = CREATE(TestSUB.ae2URL, TestSUB.ae2Originator, T.SUB, dct)
 		self.assertEqual(rsc, RC.CREATED, r)
+
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/vrq'))
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -817,8 +846,10 @@ class TestSUB(unittest.TestCase):
 				}}
 		r, rsc = CREATE(TestSUB.ae2URL, TestSUB.ae2Originator, T.SUB, dct)
 		self.assertEqual(rsc, RC.CREATED, r)
+
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/vrq'))
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 		# Create the CNT
 		clearLastNotification()	# clear the notification first
@@ -827,8 +858,10 @@ class TestSUB(unittest.TestCase):
 				}}
 		TestSUB.cnt, rsc = CREATE(TestSUB.ae2URL, TestSUB.ae2Originator, T.CNT, dct)
 		self.assertEqual(rsc, RC.CREATED)
+
 		lastNotification = getLastNotification()
 		self.assertIsNone(lastNotification)		# this must have NOT caused a notification via the poa (because not request reachable)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -840,10 +873,12 @@ class TestSUB(unittest.TestCase):
 				}}
 		TestSUB.cnt, rsc = CREATE(TestSUB.ae2URL, TestSUB.ae2Originator, T.CNT, dct)
 		self.assertEqual(rsc, RC.CREATED)
+
 		lastNotification = getLastNotification(wait = notificationDelay)
 		self.assertIsNotNone(lastNotification)		# this must have caused a notification via the poa
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/rn'))
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/rn'), f'{cntRN}')
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -851,12 +886,12 @@ class TestSUB(unittest.TestCase):
 		""" UPDATE <AE>.csz to 'application/cbor' """
 		clearLastNotification()	# clear the notification first
 		dct = 	{ 'm2m:ae' : { 
-					'csz'  : ['application/cbor']
+					'csz'  : ['cbor']
 				}}
 		r, rsc = UPDATE(TestSUB.ae2URL, TestSUB.ae2Originator, dct)
 		self.assertEqual(rsc, RC.UPDATED)
 		self.assertIsNotNone(findXPath(r, 'm2m:ae/csz'))
-		self.assertEqual(findXPath(r, 'm2m:ae/csz'), ['application/cbor'])
+		self.assertEqual(findXPath(r, 'm2m:ae/csz'), ['cbor'])
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -868,11 +903,13 @@ class TestSUB(unittest.TestCase):
 				}}
 		TestSUB.cnt, rsc = CREATE(TestSUB.ae2URL, TestSUB.ae2Originator, T.CNT, dct)
 		self.assertEqual(rsc, RC.CREATED)
+
 		lastNotification = getLastNotification(wait = notificationDelay)
 		lastHeaders = getLastNotificationHeaders()
 		self.assertIsNotNone(lastNotification)		# this must have caused a notification via the poa
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/rn'))
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/rn'), f'{cntRN}2')
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 		self.assertIn('Content-Type', lastHeaders)
 		self.assertIn(lastHeaders['Content-Type'], [ 'application/cbor', 'application/vnd.onem2m-res+cbor' ])
 
@@ -909,6 +946,7 @@ class TestSUB(unittest.TestCase):
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/sud'))
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/cr'), lastNotification)
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/cr'), TestSUB.originator, lastNotification)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -934,6 +972,7 @@ class TestSUB(unittest.TestCase):
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/sud'))
 		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/cr'), lastNotification)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -963,8 +1002,10 @@ class TestSUB(unittest.TestCase):
 				}}
 		_, rsc = CREATE(TestSUB.ae2URL, TestSUB.ae2Originator, T.SUB, dct)
 		self.assertEqual(rsc, RC.CREATED)
+
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/vrq'))
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -976,11 +1017,13 @@ class TestSUB(unittest.TestCase):
 				}}
 		TestSUB.cnt, rsc = CREATE(TestSUB.ae2URL, TestSUB.ae2Originator, T.CNT, dct)
 		self.assertEqual(rsc, RC.CREATED)
+
 		lastNotification = getLastNotification(wait = notificationDelay)
 		lastHeaders = getLastNotificationHeaders()
 		self.assertIsNotNone(lastNotification)		# this must have caused a notification via the poa
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/rn'))
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/rn'), f'{cntRN}2')
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 		self.assertIn('Content-Type', lastHeaders)
 		self.assertIn(lastHeaders['Content-Type'], [ 'application/cbor', 'application/vnd.onem2m-res+cbor' ])
 
@@ -1008,8 +1051,10 @@ class TestSUB(unittest.TestCase):
 				}}
 		TestSUB.excSub, rsc = CREATE(aeURL, TestSUB.originator, T.SUB, dct)
 		self.assertEqual(rsc, RC.CREATED)
+
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/vrq'))
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -1022,10 +1067,12 @@ class TestSUB(unittest.TestCase):
 				}}
 		TestSUB.cnt, rsc = CREATE(aeURL, TestSUB.originator, T.CNT, dct)
 		self.assertEqual(rsc, RC.CREATED)
+
 		lastNotification = getLastNotification(wait = notificationDelay)
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/nev/rep'))
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/ty'), T.CNT)
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:cnt/rn'), f'{cntRN}3')
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 		# Retrieve subscription
 		testSleep(1) 	# wait a moment
@@ -1091,6 +1138,7 @@ class TestSUB(unittest.TestCase):
 		self.assertIsNotNone(findXPath(notification, 'm2m:sgn/vrq'), notification)
 		self.assertIsNotNone(findXPath(notification, 'm2m:sgn/cr'), notification)
 		self.assertEqual(findXPath(notification, 'm2m:sgn/cr'), TestSUB.originator, notification)
+		self.assertIsNone(findXPath(notification, 'm2m:sgn/sut'), notification)
 
 		# Check whether creator is there in a RETRIEVE
 		r, rsc = RETRIEVE(f'{cntURL}/{findXPath(r, "m2m:sub/rn")}', TestSUB.originator)
@@ -1120,6 +1168,7 @@ class TestSUB(unittest.TestCase):
 		self.assertIsNotNone(findXPath(notification, 'm2m:sgn/vrq'), notification)
 		self.assertIsNotNone(findXPath(notification, 'm2m:sgn/cr'), notification)
 		self.assertEqual(findXPath(notification, 'm2m:sgn/cr'), TestSUB.originator, notification)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 		# UPDATE CNT and generate notification
 		clearLastNotification()
@@ -1135,6 +1184,7 @@ class TestSUB(unittest.TestCase):
 		self.assertIsNotNone(findXPath(notification, 'm2m:sgn/cr'), notification)
 		self.assertEqual(findXPath(notification, 'm2m:sgn/cr'), TestSUB.originator, notification)
 		self.assertEqual(findXPath(notification, 'm2m:sgn/nev/net'), NET.resourceUpdate)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -1470,10 +1520,12 @@ class TestSUB(unittest.TestCase):
 				}}
 		r, rsc = UPDATE(self.aePOAURL, TestSUB.originatorPoa, dct)	
 		self.assertEqual(rsc, RC.UPDATED, r)
+
 		lastNotification = getLastNotification(wait = notificationDelay)
 		self.assertIsNotNone(lastNotification)
 		self.assertEqual(findXPath(lastNotification, 'm2m:sgn/nev/net'), NET.blockingUpdate)
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:sgn/nev/rep/m2m:ae/lbl'), lastNotification)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -1534,6 +1586,7 @@ class TestSUB(unittest.TestCase):
 		lastNotification = getLastNotification()	# no delay! blocking
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/vrq'))
 		self.assertTrue(findXPath(lastNotification, 'm2m:sgn/sur').endswith(findXPath(r, 'm2m:sub/ri')))
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -1636,11 +1689,13 @@ class TestSUB(unittest.TestCase):
 					}}
 			r, rsc = UPDATE(f'{self.aePOAURL}', TestSUB.originatorPoa, dct)	
 			self.assertEqual(rsc, RC.UPDATED, r)
+
 		testSleep(1)	# Just wait a moment to give the CSE some time
 		lastNotification = getLastNotification(wait = notificationDelay)
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:agn'), lastNotification)
 		self.assertIsNotNone(findXPath(lastNotification, 'm2m:agn/m2m:sgn'), lastNotification)
 		self.assertEqual(len(findXPath(lastNotification, 'm2m:agn/m2m:sgn')), numberOfBatchNotifications, lastNotification)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 		# retrieve <sub> to get the stats
 		r, rsc = RETRIEVE(f'{self.aePOAURL}/{subRN}', TestSUB.originatorPoa)	
@@ -1675,7 +1730,7 @@ class TestSUB(unittest.TestCase):
 			        'enc': {
 			            'om': [ {
 							'ops' : Operation.UPDATE, 
-							'org' : TestSUB.originator 
+							'or' : TestSUB.originator 
 						} ]
 					},
 					'nu': [ NOTIFICATIONSERVER ],
@@ -1686,8 +1741,8 @@ class TestSUB(unittest.TestCase):
 		self.assertIsNotNone(findXPath(r, 'm2m:sub/enc'))
 		self.assertIsNotNone(findXPath(r, 'm2m:sub/enc/om'))
 		self.assertEqual(findXPath(r, 'm2m:sub/enc/om'), [ {
-							'ops' : Operation.UPDATE, 
-							'org' : TestSUB.originator 
+							'ops' : Operation.UPDATE.value, 
+							'or' : TestSUB.originator 
 						} ])
 
 		# delete resource
@@ -1716,7 +1771,7 @@ class TestSUB(unittest.TestCase):
 			        'enc': {
 			            'om': [ {
 							'ops' : Operation.UPDATE, 
-							'org' : TestSUB.originator 
+							'or' : TestSUB.originator 
 						} ]
 					},
 				}}
@@ -1726,8 +1781,8 @@ class TestSUB(unittest.TestCase):
 		self.assertIsNotNone(findXPath(r, 'm2m:sub/enc'))
 		self.assertIsNotNone(findXPath(r, 'm2m:sub/enc/om'))
 		self.assertEqual(findXPath(r, 'm2m:sub/enc/om'), [ {
-							'ops' : Operation.UPDATE, 
-							'org' : TestSUB.originator 
+							'ops' : Operation.UPDATE.value, 
+							'or' : TestSUB.originator 
 						} ])
 
 		# delete resource
@@ -1744,7 +1799,7 @@ class TestSUB(unittest.TestCase):
 						'net': [ NET.resourceUpdate ],
 			            'om': [ {
 							'ops' : Operation.UPDATE, 
-							'org' : TestSUB.originator 
+							'or' : TestSUB.originator 
 						} ]
 					},
 					'nu': [ NOTIFICATIONSERVER ],
@@ -1776,7 +1831,7 @@ class TestSUB(unittest.TestCase):
 						'net': [ NET.resourceUpdate ],
 			            'om': [ {
 							'ops' : Operation.UPDATE, 
-							'org' : TestSUB.originator 
+							'or' : TestSUB.originator 
 						} ]
 					},
 				}}
@@ -1795,7 +1850,7 @@ class TestSUB(unittest.TestCase):
 			        'enc': {
 			            'om': [ {
 							'ops' : Operation.UPDATE, 
-							'org' : TestSUB.originator 
+							'or' : TestSUB.originator 
 						},
 						{} ]	# empty
 					},
@@ -1814,7 +1869,7 @@ class TestSUB(unittest.TestCase):
 			        'enc': {
 			            'om': [ {
 							'ops' : Operation.UPDATE, 
-							'org' : TestSUB.originator 
+							'or' : TestSUB.originator 
 						} ]
 					},
 					'nu': [ NOTIFICATIONSERVER ],
@@ -1836,7 +1891,8 @@ class TestSUB(unittest.TestCase):
 		# self.assertEqual(findXPath(n, 'm2m:sgn/nev/rep/m2m:ae/lbl'), [ 'test' ], n)
 		self.assertIsNotNone(findXPath(n, 'm2m:sgn/nev/om'), n)
 		self.assertEqual(findXPath(n, 'm2m:sgn/nev/om/ops'), 3, n)
-		self.assertEqual(findXPath(n, 'm2m:sgn/nev/om/org'), TestSUB.originator, n)
+		self.assertEqual(findXPath(n, 'm2m:sgn/nev/om/or'), TestSUB.originator, n)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 		# delete resource
 		r, rsc = DELETE(f'{aeURL}/{subRN}', TestSUB.originator)
@@ -1851,11 +1907,11 @@ class TestSUB(unittest.TestCase):
 			        'enc': {
 			            'om': [ {
 							'ops' : Operation.CREATE, 
-							'org' : TestSUB.originator 
+							'or' : TestSUB.originator 
 						},
 						{							
 							'ops' : Operation.UPDATE, 
-							'org' : TestSUB.originator 
+							'or' : TestSUB.originator 
 						}]
 					},
 					'nu': [ NOTIFICATIONSERVER ],
@@ -1881,7 +1937,8 @@ class TestSUB(unittest.TestCase):
 		# self.assertEqual(findXPath(n, 'm2m:sgn/nev/rep/m2m:ae/lbl'), [ 'test' ], n)
 		self.assertIsNotNone(findXPath(n, 'm2m:sgn/nev/om'), n)
 		self.assertEqual(findXPath(n, 'm2m:sgn/nev/om/ops'), 3, n)
-		self.assertEqual(findXPath(n, 'm2m:sgn/nev/om/org'), TestSUB.originator, n)
+		self.assertEqual(findXPath(n, 'm2m:sgn/nev/om/or'), TestSUB.originator, n)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 		# delete resource
 		r, rsc = DELETE(f'{aeURL}/{subRN}', TestSUB.originator)
@@ -1896,7 +1953,7 @@ class TestSUB(unittest.TestCase):
 			        'enc': {
 			            'om': [ {
 							'ops' : Operation.RETRIEVE, 
-							'org' : TestSUB.originator 
+							'or' : TestSUB.originator 
 						} ]
 					},
 					'nu': [ NOTIFICATIONSERVER ],
@@ -1913,7 +1970,8 @@ class TestSUB(unittest.TestCase):
 		self.assertIsNotNone(n)
 		self.assertIsNotNone(findXPath(n, 'm2m:sgn/nev/om'), n)
 		self.assertEqual(findXPath(n, 'm2m:sgn/nev/om/ops'), 2, n)
-		self.assertEqual(findXPath(n, 'm2m:sgn/nev/om/org'), TestSUB.originator, n)
+		self.assertEqual(findXPath(n, 'm2m:sgn/nev/om/or'), TestSUB.originator, n)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 		# delete resource
 		r, rsc = DELETE(f'{aeURL}/{subRN}', TestSUB.originator)
@@ -1928,7 +1986,7 @@ class TestSUB(unittest.TestCase):
 			        'enc': {
 			            'om': [ {
 							'ops' : Operation.UPDATE, 
-							'org' : 'CWrong' 
+							'or' : 'CWrong' 
 						} ]
 					},
 					'nu': [ NOTIFICATIONSERVER ],
@@ -1986,14 +2044,15 @@ class TestSUB(unittest.TestCase):
 		self.assertIsNotNone(n)
 		self.assertIsNotNone(findXPath(n, 'm2m:sgn/cr'), n)
 		self.assertEqual(findXPath(n, 'm2m:sgn/cr'), ORIGINATOR, n)
+		self.assertIsNone(findXPath(lastNotification, 'm2m:sgn/sut'), lastNotification)
 
 		# delete resource
 		r, rsc = DELETE(f'{aeURL}/{subRN}', TestSUB.originator)
 		self.assertEqual(rsc, RC.DELETED)
 
 
-	def test_testSUBwithEnableEventNotificationOriginatorAndCreator(self) -> None:
-		"""	Test a SUB with enableEventNotificationOriginator set to True and present creator"""
+	def test_createSUBwithEnableEventNotificationOriginatorAndCreatorFail(self) -> None:
+		"""	Test a SUB with eeno set to True and present creator -> Fail"""
 		dct = 	{ 'm2m:sub' : { 
 					'rn' : subRN,
 					'cr' : None,
@@ -2002,9 +2061,19 @@ class TestSUB(unittest.TestCase):
 					'su': NOTIFICATIONSERVER,
 				}}
 		r, rsc = CREATE(aeURL, TestSUB.originator, T.SUB, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+
+	def test_updateSUBwithEnableEventNotificationOriginatorAndSetCreatorFail(self) -> None:
+		"""	Test an UPDATE of a SUB with creator set to True and setting eeno-> Fail"""
+		dct:JSON = 	{ 'm2m:sub' : { 
+					'rn' : subRN,
+					'cr' : None,
+					'nu': [ NOTIFICATIONSERVER ],
+					'su': NOTIFICATIONSERVER,
+				}}
+		r, rsc = CREATE(aeURL, TestSUB.originator, T.SUB, dct)
 		self.assertEqual(rsc, RC.CREATED, r)
-		self.assertIsNotNone(findXPath(r, 'm2m:sub/eeno'))
-		self.assertTrue(findXPath(r, 'm2m:sub/eeno'))
 		self.assertIsNotNone(findXPath(r, 'm2m:sub/cr'))
 		self.assertEqual(findXPath(r, 'm2m:sub/cr'), TestSUB.originator)
 
@@ -2012,21 +2081,103 @@ class TestSUB(unittest.TestCase):
 		testSleep(notificationDelay)
 		clearLastNotification()	# clear the notification first
 
-		# Send an UPDATE
-		dct = 	{ 'm2m:ae': {
-					'lbl': [ 'test' ]
+		# Send an UPDATE with eeno set
+		dct = 	{ 'm2m:sub': {
+					'eeno': True
 				}}
-		r, rsc = UPDATE(aeURL, ORIGINATOR, dct)
-		self.assertEqual(rsc, RC.UPDATED, r)
-
-		n = getLastNotification(wait = notificationDelay)
-		self.assertIsNotNone(n)
-		self.assertIsNotNone(findXPath(n, 'm2m:sgn/cr'), n)
-		self.assertEqual(findXPath(n, 'm2m:sgn/cr'), TestSUB.originator, n)
+		r, rsc = UPDATE(f'{aeURL}/{subRN}', ORIGINATOR, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
 
 		# delete resource
 		r, rsc = DELETE(f'{aeURL}/{subRN}', TestSUB.originator)
 		self.assertEqual(rsc, RC.DELETED)
+
+
+	def test_updateSUBwithEnableEventNotificationOriginatorAndNoCreator(self) -> None:
+		"""	Test an UPDATE of a SUB with enableEventNotificationOriginator set to True and no creator"""
+		dct:JSON = 	{ 'm2m:sub' : { 
+					'rn' : subRN,
+					'nu': [ NOTIFICATIONSERVER ],
+					'su': NOTIFICATIONSERVER,
+				}}
+		r, rsc = CREATE(aeURL, TestSUB.originator, T.SUB, dct)
+		self.assertEqual(rsc, RC.CREATED, r)
+		self.assertIsNone(findXPath(r, 'm2m:sub/cr'))
+
+		# Wait for the notification and ignore it
+		testSleep(notificationDelay)
+		clearLastNotification()	# clear the notification first
+
+		# Send an UPDATE with eeno set
+		dct = 	{ 'm2m:sub': {
+					'eeno': True
+				}}
+		r, rsc = UPDATE(f'{aeURL}/{subRN}', ORIGINATOR, dct)
+		self.assertEqual(rsc, RC.UPDATED, r)
+
+		# delete resource
+		r, rsc = DELETE(f'{aeURL}/{subRN}', TestSUB.originator)
+		self.assertEqual(rsc, RC.DELETED)
+
+#
+#	Test Access Controls
+#
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createSubWithNoParentRetrieveAccessFail(self) -> None:
+		""" CREATE <sub> with parent that does not allow RETRIEVE -> Fail"""
+
+		# Register an AE 
+		dct = 	{ 'm2m:ae' : {
+					'rn'  : f'{aeRN}NoAccess', 
+					'api' : APPID,
+					'rr'  : True,
+					'srv' : [ RELEASEVERSION ]
+				}}
+		ae, rsc = CREATE(cseURL, 'C', T.AE, dct)
+		self.assertEqual(rsc, RC.CREATED, ae)
+		originator = findXPath(ae, 'm2m:ae/aei')
+
+		# CREATE an ACP to the AE that disallows RETRIEVE for the originator
+		dct = 	{ 'm2m:acp' : {
+					'rn' : acpRN,
+					'pv' : {
+						'acr': [ {
+							'acor': [ originator ],
+							'acop': Permission.CREATE + Permission.DELETE + Permission.UPDATE,
+						}]
+					},
+					'pvs': { 
+						'acr': [ {
+							'acor': [ originator ],
+							'acop': Permission.ALL
+						} ]
+					},
+				}}
+		r, rsc = CREATE(f'{cseURL}/{aeRN}NoAccess', originator, T.ACP, dct)
+		self.assertEqual(rsc, RC.CREATED, r)
+		acpRi = findXPath(r, 'm2m:acp/ri')
+
+		# UPDATE the AE with the ACP
+		dct = 	{ 'm2m:ae' : {
+					'acpi' : [ acpRi ]
+				}}
+		r, rsc = UPDATE(f'{cseURL}/{aeRN}NoAccess', originator, dct)
+		self.assertEqual(rsc, RC.UPDATED, r)
+
+		# CREATE a SUB with the same originator. This should fail.
+		dct = 	{ 'm2m:sub' : { 
+					'rn' : subRN,
+					'cr' : None,
+					'eeno': True,
+					'nu': [ NOTIFICATIONSERVER ],
+					'su': NOTIFICATIONSERVER,
+				}}
+		r, rsc = CREATE(f'{cseURL}/{aeRN}NoAccess', originator, T.SUB, dct)
+		self.assertEqual(rsc, RC.ORIGINATOR_HAS_NO_PRIVILEGE, r)
+
+		# DELETE the AE
+		r, rsc = DELETE(f'{cseURL}/{aeRN}NoAccess', originator)
+		self.assertEqual(rsc, RC.DELETED, r)
 
 
 #
@@ -2222,7 +2373,12 @@ def run(testFailFast:bool) -> TestResult:
 		
 		# Test enableEventNotificationOriginator attribute
 		'test_testSUBwithEnableEventNotificationOriginator',
-		'test_testSUBwithEnableEventNotificationOriginatorAndCreator',
+		'test_createSUBwithEnableEventNotificationOriginatorAndCreatorFail',
+		'test_updateSUBwithEnableEventNotificationOriginatorAndSetCreatorFail',
+		'test_updateSUBwithEnableEventNotificationOriginatorAndNoCreator',
+
+		# Access Control tests
+		'test_createSubWithNoParentRetrieveAccessFail',
 
 		# Test defaults
 		'test_createSUBnoNCTwrongNETFail',

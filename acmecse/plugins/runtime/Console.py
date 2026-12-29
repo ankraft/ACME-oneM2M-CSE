@@ -19,7 +19,6 @@
 
 from __future__ import annotations
 from typing import cast, Optional, Any, Callable, Tuple, TYPE_CHECKING
-
 import webbrowser
 
 from rich.live import Live
@@ -50,6 +49,7 @@ if TYPE_CHECKING:
 	from acmecse.services.Dispatcher import Dispatcher
 	from acmecse.runtime.ScriptManager import ScriptManager
 	from acmecse.runtime.Management import ManagementSupport
+	from acmecse.runtime.RichViews import RichViews
 
 # TODO support configevent!
 # TODO move some of the functions to a more general place because they are used here and in the TUI
@@ -64,6 +64,7 @@ if TYPE_CHECKING:
 @requires(scriptManager='acmecse.runtime.ScriptManager')
 @requires(storage='acmecse.runtime.Storage')
 @requires(managementSupport='acmecse.runtime.Management')
+@requires(richViews='acmecse.runtime.RichViews')
 @requires(cseSetConsole='acmecse.runtime.CSE.setConsole')
 @requires(cseShutdown='acmecse.runtime.CSE.shutdown')
 class Console(ConsoleBase):
@@ -83,6 +84,9 @@ class Console(ConsoleBase):
 	managementSupport: ManagementSupport = None
 	""" Injected ManagementSupport instance. """
 
+	richViews: RichViews = None
+	""" Injected RichViews instance. """
+
 	cseSetConsole: Callable[[ConsoleBase], None] = None
 	""" Injected function to set the console instance in the CSE. """
 
@@ -93,14 +97,15 @@ class Console(ConsoleBase):
 		'interruptContinous',
 		'previousTreeRi',
 		'previousInspectRi',
-		'previosInspectChildrenRi',
+		'previousInspectChildrenRi',
 		'previousScript',
 		'previousArgument',
 		'previousGraphRi',
 		'previousRequestRi',
 		'previousExportRi',
 		'previousInstanceExportRi',
-		'tuiApp',
+		'previousAccessRi',
+		'previousAccessOriginator',
 		
 		'treeMode',
 	)
@@ -127,7 +132,14 @@ class Console(ConsoleBase):
 		self.previousRequestRi = ''
 		""" Resource ID of the previous request display. This is used as the default value for the next request display. """
 
-		self.previosInspectChildrenRi = ''
+		self.previousInspectChildrenRi = ''
+		""" Resource ID of the previous inspection of a resource and its children. This is used as the default value for the next inspection of a resource and its children. """
+
+		self.previousAccessRi = ''
+		""" Resource ID of the previous access rights display. This is used as the default value for the next access rights display. """
+
+		self.previousAccessOriginator = ''
+		""" Originator of the previous access rights display. This is used as the default value for the next access rights display. """
 		""" Resource ID of the previous resource + child resource inspection. This is used as the default value for the next resource + child resource inspection. """
 		
 		self.previousScript = ''
@@ -195,6 +207,7 @@ class Console(ConsoleBase):
 			'?'    			 	: self.help,
 			'h'					: self.help,
 			FunctionKey.F1		: self.help,
+			'a'					: self.accessRights,
 			'A'					: self.about,
 			FunctionKey.CR		: lambda c: L.console(),	# 1 empty line
 			FunctionKey.LF		: lambda c: L.console(),	# 1 empty line
@@ -216,6 +229,7 @@ class Console(ConsoleBase):
 			'l'     			: self.toggleScreenLogging,
 			'L'     			: self.toggleLogging,
 			'Q'					: self.shutdownCSE,		# See handler below
+			'p'					: self.plugins,
 			'r'					: self.registrations,
 			'R'					: self.runScript,
 			's'					: self.statistics,
@@ -232,15 +246,17 @@ class Console(ConsoleBase):
 		#	The CSE's shutdown happens in one of the key handlers below
 		if not RC.isHeadless:
 			L.console('Press "?" for help, or "#" for the Text UI.')
-		
+
 		loop(commands, 
 			 catchKeyboardInterrupt=True, 
-			 headless=RC.isHeadless,
+			 headless=RC.isHeadless or RC.isDebugMode,
 			 catchAll=lambda ch: eventManager.keyboard(EventData(payload=ch)), # type: ignore [attr-defined]
 			 nextKey='#' if self.doStartWithTextUI() else None,
-			 ignoreException=False,
-			 exceptionHandler=lambda ch: L.setEnableScreenLogging(True))
+			 ignoreException=True,
+			 exceptionHandler=self.handleCommandException)
 		self.cseShutdown()
+
+
 
 	##############################################################################
 	#
@@ -271,6 +287,7 @@ class Console(ConsoleBase):
 		commands = [
 			# (Key, description, built-in)
 			('h, ?, F1', 'This help'),
+			('a', 'Show access rights to a resource'),
 			('A', 'About'),
 			('Q, ^C', 'Shutdown CSE'),
 			('c', 'Show configuration'),
@@ -289,6 +306,7 @@ class Console(ConsoleBase):
 			('k', 'Catalog of scripts'),
 			('l', 'Toggle screen logging on/off'),
 			('L', 'Toggle through log levels'),
+			('p', 'Show plugins and their status'),
 			('r', 'Show CSE registrations'),
 			('R', 'Run script'),
 			('s', 'Show statistics'),
@@ -407,7 +425,7 @@ Available under the BSD 3-Clause License
 				key: Input key. Ignored.
 		"""
 		L.console('Resource Tree', isHeader = True)
-		L.console(self.managementSupport.getResourceTreeRich())
+		L.console(self.richViews.getResourceTreeRich())
 		L.console()
 
 
@@ -424,7 +442,7 @@ Available under the BSD 3-Clause License
 			self.previousTreeRi = ri
 			L.console()
 		elif len(ri) > 0:
-			if tree := self.managementSupport.getResourceTreeRich(parent = ri, withProgress = False):
+			if tree := self.richViews.getResourceTreeRich(parent = ri, withProgress = False):
 				L.console(tree)
 			else:
 				L.console('not found', isError = True)
@@ -443,12 +461,12 @@ Available under the BSD 3-Clause License
 		self.interruptContinous = False
 		self.clearScreen(key)
 		self._about('Resource Tree')
-		with Live(self.managementSupport.getResourceTreeRich(style=L.terminalStyle, withProgress=False), auto_refresh=False) as live:
+		with Live(self.richViews.getResourceTreeRich(style=L.terminalStyle, withProgress=False), auto_refresh=False) as live:
 
 			def _updateTree(_: Any, eventData: EventData) -> None:
 				"""	Callback to update the on-screen tree on an event.
 				"""
-				live.update(self.managementSupport.getResourceTreeRich(style=L.terminalStyle, withProgress=False), refresh=True)
+				live.update(self.richViews.getResourceTreeRich(style=L.terminalStyle, withProgress=False), refresh=True)
 			
 			# Register events for which the tree is refreshed
 			# Only used temporarily during the continuous tree display to update the tree on changes. 
@@ -482,7 +500,21 @@ Available under the BSD 3-Clause License
 		L.console('CSE Registrations', isHeader = True)
 		L.console()
 		try:
-			L.console(self.managementSupport.getRegistrationsRich())
+			L.console(self.richViews.getRegistrationsRich())
+		except Exception as e:
+			L.logErr('', exc = e)
+
+
+	def plugins(self, key:str) -> None:
+		"""	Render the plugins and their states.
+
+			Args:
+				key: Input key. Ignored.
+		"""
+		L.console('Plugins', isHeader = True)
+		L.console()
+		try:
+			L.console(self.richViews.getPluginStatusRich())
 		except Exception as e:
 			L.logErr('', exc = e)
 
@@ -494,7 +526,7 @@ Available under the BSD 3-Clause License
 				key: Input key. Ignored.
 		"""
 		L.console('Statistics', isHeader=True)
-		L.console(self.managementSupport.getStatusRich())
+		L.console(self.richViews.getStatusRich())
 		L.console()
 
 
@@ -508,9 +540,9 @@ Available under the BSD 3-Clause License
 		self.interruptContinous = False
 		self.clearScreen(key)
 		self._about('Statistics')
-		with Live(self.managementSupport.getStatusRich(style=L.terminalStyle, withProgress=False), auto_refresh=False) as live:
+		with Live(self.richViews.getStatusRich(style=L.terminalStyle, withProgress=False), auto_refresh=False) as live:
 			while not waitForKeypress(Configuration.console_refreshInterval):
-				live.update(self.managementSupport.getStatusRich(style=L.terminalStyle, withProgress=False), refresh=True)
+				live.update(self.richViews.getStatusRich(style=L.terminalStyle, withProgress=False), refresh=True)
 				if self.interruptContinous:
 					break
 
@@ -560,6 +592,24 @@ Available under the BSD 3-Clause License
 		L.on()		
 
 
+	def accessRights(self, key:str) -> None:
+		"""	Show the access rights to a resource, and optionally the permissions of an originator.
+
+			Args:
+				key: Input key. Ignored.
+		"""
+		L.console('Access Rights', isHeader = True)
+		L.off()
+		if (ri := L.consolePrompt('ri', nl = False, default = self.previousAccessRi)):
+			self.previousAccessRi = ri
+			originator = L.consolePrompt('Originator ("-" for rules only)', default = self.previousAccessOriginator or '-')
+			if originator is not None:	# None: interrupted
+				originator = originator.strip()
+				self.previousAccessOriginator = originator
+				L.console(self.richViews.getAccessRich(ri, originator if originator not in ('', '-') else None))
+		L.on()
+
+
 	def inspectResourceChildren(self, key:str) -> None:
 		"""	Show a resource and its children.
 
@@ -568,8 +618,8 @@ Available under the BSD 3-Clause License
 		"""
 		L.console('Inspect Resource and Children', isHeader = True)
 		L.off()		
-		if (ri := L.consolePrompt('ri', default = self.previosInspectChildrenRi)):
-			self.previosInspectChildrenRi = ri
+		if (ri := L.consolePrompt('ri', default = self.previousInspectChildrenRi)):
+			self.previousInspectChildrenRi = ri
 			try:
 				resource = self.dispatcher.retrieveResource(ri)
 				children = self.dispatcher.discoverResources(ri, originator = RC.cseOriginator)
@@ -897,7 +947,7 @@ Available under the BSD 3-Clause License
 		L.off()
 		if (ri := L.consolePrompt('ri', default = self.previousRequestRi)):
 			self.previousRequestRi = ri
-			table, uml = self.managementSupport.getRequestsRich(ri)
+			table, uml = self.richViews.getRequestsRich(ri)
 			L.console(table)
 			L.console(uml, plain = True)
 		L.on()		
@@ -910,7 +960,7 @@ Available under the BSD 3-Clause License
 				key: Input key. Ignored.
 		"""
 		L.off()
-		table, uml = self.managementSupport.getRequestsRich()
+		table, uml = self.richViews.getRequestsRich()
 		L.console(table)
 		L.console(uml, plain = True)
 		L.on()

@@ -22,68 +22,101 @@
 ; CSE type. Allowed values: IN, MN, ASN. 
 ; Default: IN
 type=${basic.config:cseType}
+
 ; The CSE's service provider ID.
 ; The service provider ID must start with "//" and must not contain a further "/" or white space.
 ; Default: //acme.example.com
 serviceProviderID=${basic.config:serviceProviderID}
+
+; The CSE's external M2M-Ext-ID. This is attribute that is used to identify the CSE 
+; in a Network Service Entity (NSE). The M2M-Ext-ID must be in the format "<id>@<domain>" and must
+; not contain a further "/" or white space.
+; Default: <local machine MAC address>@acme.example.com
+m2mExtID=${basic.config:m2mExtID}
+
+; The CSE's trigger recipient ID. This attribute is used to identify the CSE as an
+; endpoint for trigger requests in a Network Service Entity (NSE). The trigger recipient ID
+; is a number in the range of 0 to 65535.
+; Default: 10275
+triggerRecipientID=${basic.config:triggerRecipientID}
+
 ; The CSE ID. Can be overwritten in imported CSE definition. 
 ; The CSE ID must start with a "/" and must not contain a further "/" or white space.
 ; Default: Basic config value "cseID"
 cseID=/${basic.config:cseID}
+
 ; The CSE's resource ID. Can be overwritten in imported CSE definition. 
 ; Default: id-in
 resourceID=${basic.config:cseID}
+
 ; The CSE's resource name or CSE-Name. Can be overwritten in imported CSE definition. 
 ; Default: cse-in
 resourceName=${basic.config:cseName}
+
 ; Directory of default resources to import. 
 ; Default: ${basic.config:initDirectory}
 resourcesPath=${basic.config:initDirectory}
+
 ; Enable resource expiration. If disabled resources will not be expired when the "expirationTimestamp" is reached.
 ; Default: true
 enableResourceExpiration=true
+
 ; Maximum expirationTime allowed for resources in seconds.
 ; Default: 60*60*24*365*5 = 157680000 seconds = 5 years
 maxExpirationDelta=157680000
+
 ; Expiration time for requests sent by the CSE in seconds.
 ; Default: 10.0 seconds
 requestExpirationDelta=10.0
+
 ; Admin originator for the CSE. 
 ; Default: CAdmin
 originator=${basic.config:adminID}
+
 ; Enable remote CSE registration and checking. 
 ; Default: True
 enableRemoteCSE=true
+
 ; Enable alphabetical sorting of discovery results.
 ; Default: True
 sortDiscoveredResources=true
+
 ; Interval to check for expired resources. 0 means "no checking". 
 ; Default: 60 seconds
 checkExpirationsInterval=60
+
 ; Indicate the preference for flexBlocking response types. Allowed values: "blocking", "nonblocking".
 ; Default: blocking
 flexBlockingPreference=blocking
+
 ; A comma-separated list of supported release versions. This list can contain a single or multiple values.
 ; Default: 2a,3,4,5
 supportedReleaseVersions=2a,3,4,5
+
 ; The release version indicator for requests. Allowed values: 2a,3,4,5.
 ; Default: 5
 releaseVersion=5
+
 ; Indicate the serialization format if none was given in a request and cannot be determined otherwise.
 ; Allowed values: json, cbor. Default: json
 defaultSerialization=json
+
 ; Enable or disable asynchronous notification for normal runtime subscription notifications.
 ; Default: true
 asyncSubscriptionNotifications=true
+
 ; Enable or disable verification requests when creating a new subscription.
 ; Default: true
 enableSubscriptionVerificationRequests=true
+
 ; Indicate whether the optional "to" and "from" parameters shall be sent in responses.
 ; Default: true
 sendToFromInResponses=true
+
 ; Set the CSE's point-of-access. This is a comma-separated list of URLs.
 ; Default: The configured HTTP server's address
 poa=${http:address}
+
 ; Set the length of the CSE's resource IDs. This value can be increased or decreased as needed.
 ; A longer ID increases the uniqueness of the resource ID, but also increases its size. This could be
 ; be relevant for the overall size of requests and responses.
@@ -147,9 +180,12 @@ size=200
 ; The names can contain wildcards (* and ?).
 ; Default: None
 disabledPlugins=
-; Replace existing plugins with the same name.
+; Replace existing pluginrs with the same name.
 ; Default: False
 replace=false
+; Timeout for plugin methods in seconds. 
+; This is the default timeout for plugin methods if not set otherwise in the plugin decorators.
+timeout=1.0
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;                                                                                                                  ;
@@ -172,12 +208,35 @@ _/textui_enable\_=${textui:enable}
 _/webui_enable\_=${webui:enable}
 _/actionManager_enable\_=${cse.service.action:enable}
 _/announcementManager_enable\_=${cse.service.announcement:enable}
+_/dasManager_enable\_=${cse.service.dynamicAuthorization:enable}
 _/groupManager_enable\_=${cse.service.group:enable}
 _/locationManager_enable\_=${cse.service.location:enable}
 _/remoteCSEManager_enable\_=${cse.service.remoteCSE:enable}
 _/semanticManager_enable\_=${cse.service.semantic:enable}
 _/timeManager_enable\_=${cse.service.time:enable}
 _/timeSeriesManager_enable\_=${cse.service.timeSeries:enable}
+_/triggerRequestManager_enable\_=${cse.service.triggerRequest:enable}
+
+
+;
+;	Settings for CSE startup and shutdown
+;
+
+[cse.operation.startup]
+; Number of configuration file backups to keep when a configuration file is uploaded
+; via the management endpoint. If an uploaded configuration file fails to load at
+; startup, the CSE falls back to the newest working backup.
+; A value of 0 disables backups (and therefore the fallback).
+; Default: 5
+configBackupCount=5
+; Startup delay in seconds. This is the time the CSE waits before setting itself to the
+; RUNNING state.
+; Default: 2.0 seonds
+delay=2.0
+; Startup guard: If the CSE is not in the RUNNING state after this time, then a shutdown is forced.
+; A value of 0 means that no guard is used.
+; Default: 60.0 seconds
+guardDelay=60.0
 
 
 ;
@@ -197,6 +256,17 @@ enable=true
 
 [cse.service.announcement]
 ; Enable the Announcement Manager Service. Th
+; Default: true
+enable=true
+
+
+;
+;	Settings for the DAS Manager Service
+;
+
+[cse.service.dynamicAuthorization]
+; Enable the Dynamic Authorization Service. This includes the DASManager plugin and
+; the related features in the CSE.
 ; Default: true
 enable=true
 
@@ -264,6 +334,25 @@ enable=true
 enable=true
 
 
+;
+;	Settings for the TriggerRequestManager Service
+;
+
+[cse.service.triggerRequest]
+; Enable the TriggerRequestManager Service.
+; This setting also enables or disables the default TriggerRequestHandler plugin.
+; Default: true
+enable=true
+; The delay in seconds before the TriggerRequestManager starts handling a trigger request
+; after it has been created. This delay is used to give the assigned NSE service handler
+; plugin time to prepare for the trigger request. Must be greater than 0.0.
+; Default: 1.0 seconds
+initialTriggerDelay=1.0
+; The interval in seconds to check for results of trigger requests that are still in the
+; "processing" state. Must be greater than 0.0.
+; Default: 1.0 seconds
+triggerCheckInterval=1.0
+
 
 ;
 ;	HTTP Server settings
@@ -315,6 +404,20 @@ allowPatchForDelete=false
 ; Timeout when sending http requests and waiting for responses.
 ; Default: see cse.requestExpirationDelta
 timeout=${cse:requestExpirationDelta}
+; Number of distinct peer hosts to keep a persistent connection pool for.
+; Beyond this, the least-recently-used host's pool is evicted to make room.
+; Increase this if the CSE regularly sends requests (eg. notifications, DAS
+; consultations) to more than this many distinct peers, to avoid repeatedly
+; dropping and re-establishing connections to peers that are still active.
+; Default: 10
+connectionPoolConnections=10
+; Number of connections kept open and reused per individual peer host.
+; Increase this if the CSE regularly sends many requests to the very same
+; peer concurrently (eg. a busy DAS server, or an AE with many simultaneous
+; notifications); beyond this, additional connections are still opened as
+; needed, but are not pooled for reuse.
+; Default: 10
+connectionPoolMaxSize=10
 
 ;
 ;	HTTP security settings
@@ -353,6 +456,19 @@ basicAuthFile=${basic.config:baseDirectory}/certs/http_basic_auth.txt
 ; Comments are lines starting with a #.
 ; Default: ${basic.config:baseDirectory}/certs/http_token_auth.txt
 tokenAuthFile=${basic.config:baseDirectory}/certs/http_token_auth.txt
+; Username or token for the management endpoint.
+; This username or token will be used for authenticating requests to the management endpoint.
+; Default: empty string (no username or token specified means basic or token specific authentication is not required)
+managementEndpointUser=
+; Username or token for the upper tester endpoint.
+; This username or token will be used for authenticating requests to the upper tester endpoint.
+; Default: Same as managementEndpointUser (no username or token specified means basic or token specific authentication is not required)
+upperTesterEndpointUser=${managementEndpointUser}
+; Username or token for the structure endpoint.
+; This username or token will be used for authenticating requests to the structure endpoint.
+; Default: Same as managementEndpointUser (no username or token specified means basic or token specific authentication is not required)
+structureEndpointUser=${managementEndpointUser}
+
 
 
 [http.cors]
@@ -568,10 +684,19 @@ type=${basic.config:databaseType}
 ; Reset the databases on startup. See also command line argument --db-reset
 ; Default: False
 resetOnStartup=false
-; The directory for a backup of the database files.
+; The directory for backups of the database files. Each backup is stored in its own
+; sub-directory, named by the UTC time of the backup.
 ; Database backups are not supported for the memory database and postgreSQL.
 ; Default: ./data/backup
 backupPath=${basic.config:baseDirectory}/data/backup
+; The number of backups to keep. Older backups are removed after a new backup was made.
+; A value of 0 disables backups.
+; Default: 3
+backupCount=3
+; The interval for periodic backups, in minutes. A backup is always made at startup.
+; A value of 0 means that backups are only made at startup.
+; Default: 0
+backupInterval=0
 
 
 [database.tinydb]
@@ -650,8 +775,12 @@ INCSEcseID=/id-in
 ; Specify the serialization type that must be used for the registration to the registrar CSE.
 ; Allowed values: json, cbor. Default: json
 serialization=json
-; List of resources that are excluded when creating a registrar CSR. Default: empty list
+; List of resources that are excluded when creating a registrar CSR. 
+; Default: empty list
 excludeCSRAttributes=
+; The release versions supported by the registrar CSE.
+; Default: same as this CSE's supported release versions.
+supportedReleaseVersions=${cse:supportedReleaseVersions}
 
 
 ;
@@ -794,14 +923,20 @@ ecpPeriodic=10000
 ;
 
 [resource.cnt]
-; Enable/disable the default limits. Default: False
+; Enable/disable the default limits. 
+; Default: False
 enableLimits=False
 ; Default for maxNrOfInstances. Default: 10
 mni=10
-; Default for maxByteSize. Default: 10.000 bytes
+; Default for maxByteSize. 
+; Default: 10.000 bytes
 mbs=10000
-; Default for maxInstanceAge. Default: The CSE's maxExpirationDelta
+; Default for maxInstanceAge. 
+; Default: The CSE's maxExpirationDelta
 mia=${cse:maxExpirationDelta}
+; Default for maxByteSizePerInstance. 
+; Default: -1 (negative value means unlimited up to maxByteSize)
+mbis=-1
 
 
 ;
@@ -855,6 +990,17 @@ expirationTime=60
 [resource.sub]
 ; Default for batchNotify/duration in seconds. Must be >0. Default: 60 
 batchNotifyDuration=60
+
+
+;
+;	Resource defaults: TriggerRequest
+;
+
+[resource.tgr]
+; Maximum validity time for a Trigger request in seconds. 
+; This is the maximum value for the triggerValidityTime attribute of a TriggerRequest resource.
+; Default: 60 seconds
+maxTriggerValidityTime=60
 
 
 ;

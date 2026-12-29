@@ -117,6 +117,8 @@ def localResourceID(ri:str) -> Optional[str]: # type: ignore[return]
 			Return:
 				The resource ID with the special case handled.
 		"""
+		if ri[0] != '-':
+			return ri
 		if ri.startswith('-/'):
 			return f'{RC.cseRn}{ri[1:]}'
 		if ri == '-':
@@ -126,7 +128,7 @@ def localResourceID(ri:str) -> Optional[str]: # type: ignore[return]
 
 	if ri == RC.cseCsi:
 		return RC.cseRn
-	
+
 	match ri:
 		case x if isAbsolute(x):
 			if ri.startswith(RC.cseAbsoluteSlash):
@@ -136,8 +138,10 @@ def localResourceID(ri:str) -> Optional[str]: # type: ignore[return]
 			if ri.startswith(RC.cseCsiSlash):
 				return _checkDash(ri[len(RC.cseCsiSlash):])
 			return None
+		case None:
+			return None
 		case _:
-			return ri
+			return _checkDash(ri)
 
 
 def isStructured(uri:str) -> bool: # type: ignore[return]
@@ -271,23 +275,29 @@ def isValidCSI(csi:str) -> bool:
 
 
 
-_aeRx = re.compile(r'^[SC][^/\s]+') # Must not start with a / and must not contain a further / or white space, but must start with "S" or "C"
+# The AE-ID format is a bit more complex, because it can be in SP-relative or absolute format,
+# and the actual AE-ID is the last part of the path.
+# The regular expression checks for the last part of the path to start with either "C" or "S"
+# and to contain only unreserved characters. The only exception that "/Cabc" is NOT a valid
+# AE-ID, but "Cabc" and "/Sabc" are valid.
+# Note: re.fullmatch() requires the whole string to match, so the "C"-prefixed alternatives use
+# a leading ".*\w/" instead of a lookbehind - a lookbehind alone never consumes the preceding
+# path (e.g. "id-in/"), which would otherwise make fullmatch() reject a perfectly valid,
+# SP-relative or absolute AE-ID such as "/id-in/Cabc".
+_aeRx = re.compile(r'^C[a-zA-Z0-9\-._]+$|^.*\w/C[a-zA-Z0-9\-._]+$|^(?:.*/)?S[a-zA-Z0-9\-._]+$')
 """	Regular expression to test for valid AE-ID format. """
 
 def isValidAEI(aei:str) -> bool:
 	"""	Test for valid AE-ID format. 
 
-		It takes SP-Relative AEI's into account.
+		It takes SP-Relative and absolute AEI's into account, as well allows
+		"/Sabc" as a valid AE-ID, but not "/Cabc".
 
 		Args:
 			aei: The AE-ID to check
 		Return:
 			Boolean
 	"""
-	if isSPRelative(aei) or isAbsolute(aei):
-		ids = aei.split('/')
-		aei = ids[-1]
-
 	return re.fullmatch(_aeRx, aei) is not None
 
 

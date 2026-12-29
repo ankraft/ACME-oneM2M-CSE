@@ -24,12 +24,23 @@ designed for education and small trials. It is installed via pip (`pip install a
 or by cloning the GitHub repo. All documentation lives at **https://acmecse.net** (MkDocs /
 Material for MkDocs). The GitHub repo is **https://github.com/ankraft/ACME-oneM2M-CSE**.
 
-Current release as of skill authoring: **v2026.05**. Always note if the user might be on
+Current release as of skill authoring: **v2026.12**. Always note if the user might be on
 a different version, and suggest checking the site for the latest.
 
 ---
 
-## Site Navigation Map
+## Accuracy Policy
+
+Always fetch the relevant documentation page(s) before answering. Do not rely on
+memory or background knowledge about oneM2M, Python, or the ACME CSE — even for
+questions that seem simple or familiar.
+
+If the answer is not found in the fetched documentation, say so explicitly. Do not
+infer, guess, or fill gaps from general knowledge. It is better to tell the user
+that a topic is not covered in the documentation than to provide an answer that
+may be incorrect or outdated.
+
+---
 
 Use these URLs directly — do not guess or construct URLs.
 
@@ -76,6 +87,7 @@ Use these URLs directly — do not guess or construct URLs.
 | Page | URL |
 |---|---|
 | Infrastructure Diagrams | https://acmecse.net/setup/Operation-diagrams/ |
+| Monitoring (storage, free disk space) | https://acmecse.net/setup/Operation-monitoring/ |
 | CSE Management API | https://acmecse.net/setup/Operation-management/ |
 | MQTT Broker | https://acmecse.net/setup/Operation-mqtt/ |
 | Upper Tester | https://acmecse.net/setup/Operation-uppertester/ |
@@ -95,7 +107,17 @@ Use these URLs directly — do not guess or construct URLs.
 | Architecture Overview | https://acmecse.net/development/Overview/ |
 | API Docs (pointer to api.acmecse.net) | https://acmecse.net/development/APIDocs/ |
 | Event System | https://acmecse.net/development/EventSystem/ |
-| Unit Tests | https://acmecse.net/development/UnitTests/ |
+| Unit Tests (config, how to run) | https://acmecse.net/development/UnitTests/ |
+| Test Reference — Core CSE & Registration | https://acmecse.net/development/unit-tests/core-cse/ |
+| Test Reference — Containers & Data | https://acmecse.net/development/unit-tests/containers-data/ |
+| Test Reference — Access Control & Security | https://acmecse.net/development/unit-tests/access-control/ |
+| Test Reference — Subscriptions & Notifications | https://acmecse.net/development/unit-tests/subscriptions/ |
+| Test Reference — Groups & Actions | https://acmecse.net/development/unit-tests/groups-actions/ |
+| Test Reference — Discovery, Requests & Expiration | https://acmecse.net/development/unit-tests/discovery-requests/ |
+| Test Reference — Management, Location, Scheduling & Policies | https://acmecse.net/development/unit-tests/management-location/ |
+| Test Reference — Polling Channels | https://acmecse.net/development/unit-tests/polling-channels/ |
+| Test Reference — Remote CSE / Inter-CSE | https://acmecse.net/development/unit-tests/remote-cse/ |
+| Test Reference — Load & Miscellaneous | https://acmecse.net/development/unit-tests/load-misc/ |
 | Start-Up Resources | https://acmecse.net/development/StartupResources/ |
 | Attribute Policies | https://acmecse.net/development/AttributePolicies/ |
 | FlexContainer Policies | https://acmecse.net/development/FlexContainerPolicies/ |
@@ -116,6 +138,7 @@ Use these URLs directly — do not guess or construct URLs.
 | Onboarding Tool | https://acmecse.net/development/tools/OnboardingTool/ |
 | Zookeeper Tool | https://acmecse.net/development/tools/ZookeeperTool/ |
 | Hashing Credentials | https://acmecse.net/development/tools/HashCredentials/ |
+| DAS Server tool (Dynamic Authorization Server) | https://acmecse.net/development/tools/DASServer/ |
 
 ### Internal API Documentation (api.acmecse.net)
 
@@ -144,6 +167,20 @@ Use `web_fetch` on specific class/module URLs for detailed API questions. Key en
 | Developing an Example Plugin | https://acmecse.net/plugins/PluginExample/ |
 | CSE Core Plugins | https://acmecse.net/plugins/PluginCorePlugins/ |
 | HowTos Index | https://acmecse.net/howtos/HowTos/ |
+
+### HowTos
+
+| Page | URL |
+|---|---|
+| Authentication between CSEs | https://acmecse.net/howtos/AuthenticationBetweenCSEs/ |
+| Docker | https://acmecse.net/howtos/Docker/ |
+| Experimental WebSocket Binding | https://acmecse.net/howtos/ExperimentalWebSocketBinding/ |
+| Exporting Resources & Data | https://acmecse.net/howtos/ExportResources/ |
+| Pyenv Setup (Python versions, virtual environments) | https://acmecse.net/howtos/HowTo-pyenv/ |
+| Raspberry Pi | https://acmecse.net/howtos/RaspberryPi/ |
+| Resource Editor Syntax Highlighting | https://acmecse.net/howtos/EnablingSyntaxHighlighting/ |
+| How to Interconnect Service Providers | https://acmecse.net/howtos/ServiceProviderRegistration/ |
+| Stand-alone Web UI | https://acmecse.net/howtos/StandAloneWebUI/ |
 
 ---
 
@@ -175,10 +212,21 @@ Always use `web_fetch` to retrieve the relevant page before answering. Pick the
 | Event system, event handlers, custom events | Event System |
 | Internal Python API, class/module reference | development/APIDocs + fetch specific page from api.acmecse.net |
 | Architecture, internals, embedding | development/Overview + Embedding_ACME |
+| Running the test suite, test config | development/UnitTests |
+| Which test covers feature X / does ACME CSE test X | UnitTests + the matching Test Reference area page (see table above) |
 | oneM2M concepts, terminology | home/oneM2M-introduction/ + home/Supported/ |
-| Docker | HowTos (search for Docker howto) |
+| Docker | howtos/Docker |
+| Python version, pyenv, virtual environments | Installation + howtos/HowTo-pyenv |
+| Raspberry Pi installation | howtos/RaspberryPi + Installation |
+| Authentication between CSEs, CSE credentials | howtos/AuthenticationBetweenCSEs + Certificates |
+| Connecting service providers, SP-relative registration | howtos/ServiceProviderRegistration + Configuration-registrations |
+| Exporting resources or data | howtos/ExportResources |
+| Web UI as a stand-alone application | howtos/StandAloneWebUI + Web UI |
+| Management API, remote restart/shutdown, log level, config upload, config backup restore and fallback | Operation-management |
+| Disk space, storage usage, CSE status monitoring | Operation-monitoring + Operation-management |
 | Zookeeper config | Configuration-introduction + tools/ZookeeperTool |
 | Environment variables / secrets | Configuration-introduction (env vars section) |
+| Dynamic Authorization Server, dynamic ACP consultation, TS-0003 §7.3 | tools/DASServer |
 
 ---
 
@@ -201,6 +249,30 @@ Every `Configuration-*` page follows a consistent pattern. When parsing:
 - A `.env` file in the base directory (or parents) is auto-loaded.
 - Zookeeper is an alternative to file-based config for distributed setups.
 - Dot notation (`section.key`) is used for runtime access from ACMEScript.
+
+---
+
+## Unit Test Reference — Area Guide
+
+45 test modules, 1189 individual test cases, grouped into 10 functional areas. Use this
+to pick the right Test Reference page without fetching all of them.
+
+| Area | Covers | Modules | Tests |
+|---|---|---|---|
+| Core CSE & Registration | CSE bootstrap, AE/CSEBase registration | 4 | 71 |
+| Containers & Data | Container, ContentInstance, FlexContainer, data resources | 9 | 211 |
+| Access Control & Security | ACP, access control policies, DAC (dynamic authorization), auth | 2 | 97 |
+| Subscriptions & Notifications | Subscription resource, notification delivery | 5 | 205 |
+| Groups & Actions | Group resource, fanOutPoint, Action resource | 3 | 80 |
+| Discovery, Requests & Expiration | Filter criteria, discovery, request expiration | 4 | 108 |
+| Management, Location, Scheduling & Policies | mgmtObj, Node, TriggerRequest, Location, LocationPolicy, Schedule, PolicyDeletionRules | 7 | 260 |
+| Polling Channels | PollingChannel resource, long polling | 2 | 30 |
+| Remote CSE / Inter-CSE | CSE-to-CSE registration, remote resource access, announcements, remote ACP references, S-type AE registration | 6 | 67 |
+| Load & Miscellaneous | Load/stress tests, misc edge cases, AE contact lists | 3 | 60 |
+
+Each Test Reference page lists, per test module: the test file name, individual test
+methods, and the actual CRUD/NOTIFY operations + expected response codes exercised
+(derived from test source, not just docstrings).
 
 ---
 
@@ -236,7 +308,7 @@ Ctrl-C can cause data corruption.
 ```
 ## Installation
 
-**Requirements:** Python 3.11 or newer (Python 3.13 recommended; 3.14 not yet tested).
+**Requirements:** Python 3.12 or newer (Python 3.13 recommended; 3.14 not yet tested).
 
 **Quickstart (pip):**
 ```
@@ -329,3 +401,8 @@ If the user's question touches any of these, reproduce the warning verbatim:
 The docs reflect the current release. If the user mentions a specific version or
 asks about changelog/roadmap items, fetch https://acmecse.net/home/Roadmap/ and
 check the GitHub releases page at https://github.com/ankraft/ACME-oneM2M-CSE/releases.
+
+Management API: in v2026.05, management commands that change the CSE's state (e.g. `reset`,
+`restart`, `shutdown`, `loglevel/<level>`) are GET requests. In later versions they must be
+sent as POST requests, and GET only retrieves information. The documentation describes the
+newer behaviour. If the user is on v2026.05 or older, point out this difference.

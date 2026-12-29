@@ -21,7 +21,7 @@ from queue import Queue
 from logging import LogRecord
 
 
-from rich import inspect as richInspect
+from rich import inspect as richInspect, box
 from rich.logging import RichHandler
 from rich.style import Style
 from rich.console import Console
@@ -34,6 +34,8 @@ from rich.tree import Tree
 from rich.table import Table
 from rich.prompt import Prompt
 from rich.syntax import Syntax
+from rich.panel import Panel
+from rich.align import Align
 
 from ..etc.Types import JSON, LogLevel, Result, ContentSerializationType
 from ..etc.Constants import RuntimeConstants as RC
@@ -83,6 +85,22 @@ tableRowColorLight		= 'grey89'
 fontLight				= '#1C1C1C'
 """ Font color in light mode. """
 
+# Add own styles to the default styles and create a new theme for the console
+ACMEStyles = { 
+	'repr.dim' 				: Style(color = 'grey70', dim = True),
+	'repr.request'			: Style(color = 'spring_green2'),
+	'repr.response'			: Style(color = 'magenta2'),
+	'repr.id'				: Style(color = 'light_sky_blue1'),
+	'repr.url'				: Style(color = 'sandy_brown', underline = True),
+	'repr.start'			: Style(color = 'orange1'),
+	'DEBUG'					: Style(color = 'grey50'),
+	'WARNING'				: Style(color = 'orange3'),
+	'ERROR'					: Style(color = 'red', reverse = True),
+	'INFO'					: Style(color = 'blue'),
+	'logging.console'		: Style(color = 'spring_green2'),
+}
+""" Custom styles for the logging console output. These are added to the default styles of the rich
+	library to create a new theme for the console output. """
 
 class LogFilter(logging.Filter):
 	"""	Filter for the logging system. It removes all log messages that
@@ -122,10 +140,10 @@ class Logging:
 		logfile and to the console.
 	"""
 
-	logger  						= None
+	logger: logging.Logger|None = None
 	""" The main logger for the logging subsystem. """
 
-	loggerConsole					= None
+	loggerConsole: logging.Logger|None = None
 	""" The rich console logger for the logging subsystem. """
 
 	logLevel:LogLevel				= LogLevel.INFO
@@ -194,10 +212,10 @@ class Logging:
 	_basenames:dict[str, str]		= {}
 	""" Dictionary to store the basenames of the source files. This is used to optimize the log output. """
 
-	_eventLogError					= None
+	_eventLogError: Callable
 	""" Event handler for logging errors. This is used to trigger an event when an error is logged. """
 
-	_eventLogWarning				= None
+	_eventLogWarning: Callable
 	""" Event handler for logging warnings. This is used to trigger an event when a warning is logged. """
 
 	terminalStyle:Style				= Style(color = terminalColorDark)
@@ -234,6 +252,9 @@ class Logging:
 		Logging._configureColors(Configuration.console_theme)
 
 		Logging.logger					= logging.getLogger('logging')			# general logger
+		Logging.logger.propagate		= False									# Don't propagate to the root logger: this logger is for
+																				# file-only output (eg. from consoleBanner()), and must not
+																				# also hit the root logger's console handler.
 		Logging.loggerConsole			= logging.getLogger('rich')				# Rich Console logger
 		Logging._console				= Console()								# Console object
 		Logging._richHandler			= ACMERichLogHandler()
@@ -563,7 +584,7 @@ class Logging:
 
 
 	@staticmethod
-	def console(msg:Union[str, Text, Tree, Table, JSON] = '&nbsp;', 
+	def console(msg:Union[str, Text, Tree, Table, Panel, JSON] = '&nbsp;', 
 				nl:Optional[bool] = False, 
 				nlb:Optional[bool] = False, 
 				end:Optional[str] = '\n', 
@@ -585,7 +606,7 @@ class Logging:
 				_msg = msg if plain else Markdown(msg)
 				Logging._console.print(_msg, style = style, end = end, highlight = False)
 				result = str(_msg)
-			case dict() | Tree() | Table() | Text():
+			case dict() | Tree() | Table() | Text() | Panel():
 				Logging._console.print(msg, style = style, end = end)
 				result = str(msg)
 			case _:
@@ -659,6 +680,52 @@ class Logging:
 		"""	Return the current console width.
 		"""
 		return Logging._console.width
+
+	@staticmethod
+	def consoleBanner(message: str, title: Optional[str] = None, type: Optional[LogLevel] = None) -> None:
+		"""	Print a banner to the console and log it to the file if a log type is provided.
+
+			Args:
+				message: The message to display in the banner.
+				title: The title of the banner.
+				type: The type of the banner. This can be used to change the style of the banner.
+					If None, the default *console* style is used - In this case, the banner with **not** be logged to the file.
+			"""
+		match type:
+			case LogLevel.DEBUG:
+				_style = ACMEStyles['DEBUG']
+				_border = box.ROUNDED
+				_title = f'[ Debug - {title} ]'
+			case LogLevel.INFO:
+				_style = ACMEStyles['INFO']
+				_border = box.ROUNDED
+				_title = f'[ Info - {title} ]'
+			case LogLevel.WARNING:
+				_style = ACMEStyles['WARNING']
+				_border = box.ROUNDED
+				_title = f'[ Warning - {title} ]'
+			case LogLevel.ERROR:
+				_style = ACMEStyles['ERROR']
+				_border = box.DOUBLE
+				_title = f'[ Error - {title} ]'
+			case _:
+				_style = ACMEStyles['logging.console']
+				_border = box.ROUNDED
+				_title = f'[ {title} ]'
+
+		Logging._console.print()
+		Logging._console.print(Panel(Text.from_markup(f'\n{message}\n', justify='center'), 
+							   border_style=_style, 
+							   box=_border,
+							   title=_title if title else None))
+		Logging._console.print()
+		# Log to file only - the banner above already covers the console output,
+		# logging it the normal way too would print it a second time (via the
+		# root logger's console handler).
+		# Also, only log if a log type is provided.
+		if Logging.enableFileLogging and type is not None:
+			Logging.logger.log(type, f'{title}: {message}')
+
 
 	
 	@staticmethod
@@ -771,24 +838,10 @@ class ACMERichLogHandler(RichHandler):
 	def __init__(self, level: int = logging.NOTSET) -> None:
 		""" Initialize the ACMERichLogHandler with the given log level. This also adds custom styles for the console output.
 		"""
-
-		# Add own styles to the default styles and create a new theme for the console
-		ACMEStyles = { 
-			'repr.dim' 				: Style(color = 'grey70', dim = True),
-			'repr.request'			: Style(color = 'spring_green2'),
-			'repr.response'			: Style(color = 'magenta2'),
-			'repr.id'				: Style(color = 'light_sky_blue1'),
-			'repr.url'				: Style(color = 'sandy_brown', underline = True),
-			'repr.start'			: Style(color = 'orange1'),
-			'DEBUG'					: Style(color = 'grey50'),
-			'WARNING'				: Style(color = 'orange3'),
-			'ERROR'					: Style(color = 'red', reverse = True),
-			'INFO'					: Style(color = 'blue'),
-			'logging.console'		: Style(color = 'spring_green2'),
-		}
 		_styles = DEFAULT_STYLES.copy()
 		_styles.update(ACMEStyles)
 
+		# Add own styles to the default styles and create a new theme for the console
 		super().__init__(level = level, console = Console(theme = Theme(_styles)))
 
 

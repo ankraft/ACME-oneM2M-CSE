@@ -9,23 +9,23 @@
 
 import unittest, sys
 if '..' not in sys.path:
-	sys.path.append('..')
-from acmecse.etc.Types import ResourceTypes as T, ResponseStatusCode as RC
+	sys.path.insert(0, '..')
+from acmecse.etc.Types import JSON, ResourceTypes as T, ResponseStatusCode as RC
 from init import *
 
 
 class TestAE(unittest.TestCase):
 
-	cse 		= None
-	ae 			= None
-	originator 	= None
-	originator2	= None
-	aeACPI 		= None
+	cse: JSON|None 			= None
+	ae: JSON|None 			= None
+	originator: str|None 	= None
+	originator2: str|None	= None
+	aeACPI: str|None 		= None
 
 	@classmethod
 	@unittest.skipIf(noCSE, 'No CSEBase')
 	def setUpClass(cls) -> None:
-		testCaseStart('Setup TestACP')
+		testCaseStart('Setup TestAE')
 		cls.originator 	= None 	# actually the AE.aei
 		cls.aeACPI 		= None
 		cls.cse, rsc 	= RETRIEVE(cseURL, ORIGINATOR)
@@ -66,8 +66,8 @@ class TestAE(unittest.TestCase):
 		r, rsc = CREATE(cseURL, ORIGINATORSelfReg, T.AE, dct)
 
 		self.assertEqual(rsc, RC.CREATED, r)
-		TestAE.originator = findXPath(r, 'm2m:ae/aei')
-		TestAE.aeACPI = findXPath(r, 'm2m:ae/acpi')
+		TestAE.originator = findXPath(r, 'm2m:ae/aei', r)
+		TestAE.aeACPI = findXPath(r, 'm2m:ae/acpi', r)
 		self.assertIsNotNone(TestAE.originator, r)
 
 
@@ -107,7 +107,7 @@ class TestAE(unittest.TestCase):
 				 	'srv': [ RELEASEVERSION ]
 				}}
 		r, rsc = CREATE(cseURL, TestAE.originator, T.AE, dct)
-		self.assertEqual(rsc, RC.ORIGINATOR_HAS_ALREADY_REGISTERED)
+		self.assertEqual(rsc, RC.ORIGINATOR_HAS_ALREADY_REGISTERED, r)
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -237,6 +237,21 @@ class TestAE(unittest.TestCase):
 
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createAEWrongCSZMediaFormat(self) -> None:
+		""" Create <AE> with wrong csz media format content -> Fail """
+		dct = 	{ 'm2m:ae' : {
+					'rn': aeRN, 
+					'api': APPID,
+				 	'rr': False,
+				 	'srv': [ RELEASEVERSION ],
+					'csz': [ 'application/json' ]
+				}}
+		r, rsc = CREATE(cseURL, ORIGINATORSelfReg, T.AE, dct)
+
+		self.assertEqual(rsc, RC.BAD_REQUEST)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
 	def test_createAECSZ(self) -> None:
 		""" Create <AE> with correct csz value"""
 		dct = 	{ 'm2m:ae' : {
@@ -244,11 +259,11 @@ class TestAE(unittest.TestCase):
 					'api': APPID,
 				 	'rr': False,
 				 	'srv': [ RELEASEVERSION ],
-					'csz': [ 'application/cbor', 'application/json' ]
+					'csz': [ 'cbor', 'json' ]
 				}}
 		r, rsc = CREATE(cseURL, ORIGINATORSelfReg, T.AE, dct)
 
-		self.assertEqual(rsc, RC.CREATED)
+		self.assertEqual(rsc, RC.CREATED, r)
 		TestAE.originator2 = findXPath(r, 'm2m:ae/aei')
 
 
@@ -413,7 +428,7 @@ class TestAE(unittest.TestCase):
 
 
 #
-# Creator attribute tests
+# Create attribute tests
 #
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
@@ -428,6 +443,41 @@ class TestAE(unittest.TestCase):
 		r, rsc = CREATE(cseURL, TestAE.originator, T.AE, dct) 
 		self.assertEqual(rsc, RC.BAD_REQUEST, r)
 
+
+#
+# M2M-EXT-ID attribute tests
+#
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createAEwithWrongM2MExtIDFail(self) -> None:
+		""" Create <AE> with wrong m2m-ext-id attribute set -> Fail"""
+		dct = 	{ 'm2m:ae' : { 
+					'api': 'Nacme',
+				 	'rr': False,
+				 	'srv': [ RELEASEVERSION ],
+					'mei' : 'wrong',
+				}}
+		r, rsc = CREATE(cseURL, 'C', T.AE, dct) 
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createAEwithM2MExtID(self) -> None:
+		""" Create <AE> with m2m-ext-id attribute set"""
+		dct = 	{ 'm2m:ae' : { 
+					'api': 'Nacme',
+				 	'rr': False,
+				 	'srv': [ RELEASEVERSION ],
+					'mei' : 'id@example.com',
+				}}
+		r, rsc = CREATE(cseURL, 'C', T.AE, dct) 
+		self.assertEqual(rsc, RC.CREATED, r)
+		self.assertIsNotNone(findXPath(r, 'm2m:ae/aei'))
+		self.assertEqual(findXPath(r, 'm2m:ae/mei'), 'id@example.com')
+
+		# Delete the AE again
+		r, rsc = DELETE(f'{cseURL}/{findXPath(r, "m2m:ae/rn")}', findXPath(r, 'm2m:ae/aei'))
+		self.assertEqual(rsc, RC.DELETED, r)
 
 
 # TODO register multiple AEs
@@ -453,6 +503,7 @@ def run(testFailFast:bool) -> TestResult:
 		'test_deleteAEByUnknownOriginator',
 		'test_deleteAEByAssignedOriginator',
 		'test_createAEWrongCSZ',
+		'test_createAEWrongCSZMediaFormat',
 		'test_createAECSZ',
 		'test_deleteAECSZ',
 		'test_createAENoAPI',
@@ -466,7 +517,11 @@ def run(testFailFast:bool) -> TestResult:
 		'test_createAEInvalidRNFail',
 
 		# Creator attribute tests
-		'test_createAEWithCreatorFail'
+		'test_createAEWithCreatorFail',
+
+		# M2M-EXT-ID attribute tests
+		'test_createAEwithWrongM2MExtIDFail',
+		'test_createAEwithM2MExtID',
 	])
 
 	# Run tests

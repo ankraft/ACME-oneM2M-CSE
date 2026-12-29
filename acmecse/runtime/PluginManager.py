@@ -5,14 +5,37 @@
 #	License: BSD 3-Clause License. See the LICENSE file for further details.
 #
 #	Plugin manager to manage plugins.
-"""	Plugin manager to manage plugins. """
+"""	Plugin manager to manage plugins. 
+
+
+	**Instructions to add a new service or runtime plugin**
+
+	Currently, there is a bit of a manual process to add a new service or runtime plugin. The
+	following steps are required to add a new plugin:
+
+	- Add the plugin to the ``acmecse/plugins/runtime`` or ``acmecse/plugins/services`` directory.
+	- Add the plugin to the ``acmecse/runtime/PluginManager.py`` file in the ``_pluginChecks`` dictionary with a lambda function 
+	  that checks whether the plugin should be enabled or not.
+	- Add the plugin to the ``acmecse/init/acme.ini.default`` file with a configuration entry for the plugin, e.g. 
+	  ``[cse.service.myPlugin]`` and a setting ``enable=true``.
+	- Also add the plugin enable setting reference to the special configuration under the [cse.operation.plugins]
+	  section in the ``acmecse/init/acme.ini.default`` file.
+	- If the plugin has any configuration settings, add a configuration module in ``acmecse/runtime/configurations`` for the plugin.
+		- Add entries for the settings in the `Configuration` class in ``acmecse/runtime/Configuration.py`` to store the 
+		  settings from the configuration file, e.g. ``Configuration.cse_service_myPlugin_enable``.
+		- At the end of the ``Configuration`` class, add the import of the configuration module to the list of configuration
+		  modules to be imported and, further down, initialized.
+"""
 
 from __future__ import annotations
 import sys
 from typing import Callable, Optional
-from ..helpers.PluginManager import PluginManager as PM, PluginState, DependencyError
+
+from acmecse.runtime.InterceptorManager import InterceptorManager
+from ..helpers.PluginManager import PluginManager as PM, PluginState, DependencyError, PluginInfo
 from ..runtime.Configuration import Configuration
 from ..runtime.Logging import Logging as L
+from ..runtime.InterceptorManager import Interceptor, interceptorManager
 from ..helpers.TextTools import simpleMatch
 
 
@@ -24,30 +47,39 @@ class PluginManager(PM):
 	"""
 
 	_pluginChecks:dict[str, Callable] = {
-		'acmecse.plugins.bindings.CoAPServer':			lambda : Configuration._cse_operation_plugins_enabledComponents.get('coap_enable', False),
-		'acmecse.plugins.bindings.HttpServer':			lambda : Configuration._cse_operation_plugins_enabledComponents.get('http_enable', False),
-		'acmecse.plugins.bindings.MQTTClient':			lambda : Configuration._cse_operation_plugins_enabledComponents.get('mqtt_enable', False),
-		'acmecse.plugins.bindings.WebSocketServer':		lambda : Configuration._cse_operation_plugins_enabledComponents.get('websocket_enable', False),
-		'acmecse.plugins.bindings.http.HttpManagement':	lambda : Configuration._cse_operation_plugins_enabledComponents.get('http_enableManagementEndpoint', False),
-		'acmecse.plugins.bindings.http.HttpStructure':	lambda : Configuration._cse_operation_plugins_enabledComponents.get('http_enableStructureEndpoint', False),
-		'acmecse.plugins.bindings.http.HttpUpperTester':lambda : Configuration._cse_operation_plugins_enabledComponents.get('http_enableUpperTesterEndpoint', False),
-		'acmecse.plugins.bindings.http.HttpWebUI':		lambda : Configuration._cse_operation_plugins_enabledComponents.get('webui_enable', False),
-		'acmecse.plugins.database.PostgreSQLBinding':	lambda : Configuration.database_type == 'postgresql',
-		'acmecse.plugins.database.TinyDBBinding':		lambda : Configuration.database_type in ('tinydb', 'memory'),
-		'acmecse.plugins.runtime.Console':				lambda : Configuration.console_type == 'rich',
-		'acmecse.plugins.runtime.MinimalConsole':		lambda : Configuration.console_type == 'simple',
-		'acmecse.plugins.runtime.Statistics':			lambda : Configuration._cse_operation_plugins_enabledComponents.get('statistics_enable', False),
-		'acmecse.plugins.runtime.TextUI':				lambda : Configuration._cse_operation_plugins_enabledComponents.get('textui_enable', False),	
-		'acmecse.plugins.services.ActionManager':		lambda : Configuration._cse_operation_plugins_enabledComponents.get('actionManager_enable', True),	
-		'acmecse.plugins.services.AnnouncementManager':	lambda : Configuration._cse_operation_plugins_enabledComponents.get('announcementManager_enable', True),	
-		'acmecse.plugins.services.GroupManager':		lambda : Configuration._cse_operation_plugins_enabledComponents.get('groupManager_enable', True),	
-		'acmecse.plugins.services.LocationManager':		lambda : Configuration._cse_operation_plugins_enabledComponents.get('locationManager_enable', True),	
-		'acmecse.plugins.services.RemoteCSEManager':	lambda : Configuration._cse_operation_plugins_enabledComponents.get('remoteCSEManager_enable', True),	
-		'acmecse.plugins.services.SemanticManager':		lambda : Configuration._cse_operation_plugins_enabledComponents.get('semanticManager_enable', True),	
-		'acmecse.plugins.services.TimeManager':			lambda : Configuration._cse_operation_plugins_enabledComponents.get('timeManager_enable', True),	
-		'acmecse.plugins.services.TimeSeriesManager':	lambda : Configuration._cse_operation_plugins_enabledComponents.get('timeSeriesManager_enable', True),	
+		'acmecse.plugins.bindings.CoAPServer':						lambda : Configuration._cse_operation_plugins_enabledComponents.get('coap_enable', False),
+		'acmecse.plugins.bindings.HttpServer':						lambda : Configuration._cse_operation_plugins_enabledComponents.get('http_enable', False),
+		'acmecse.plugins.bindings.MQTTClient':						lambda : Configuration._cse_operation_plugins_enabledComponents.get('mqtt_enable', False),
+		'acmecse.plugins.bindings.WebSocketServer':					lambda : Configuration._cse_operation_plugins_enabledComponents.get('websocket_enable', False),
+		'acmecse.plugins.bindings.http.HttpManagement':				lambda : Configuration._cse_operation_plugins_enabledComponents.get('http_enableManagementEndpoint', False),
+		'acmecse.plugins.bindings.http.HttpStructure':				lambda : Configuration._cse_operation_plugins_enabledComponents.get('http_enableStructureEndpoint', False),
+		'acmecse.plugins.bindings.http.HttpUpperTester':			lambda : Configuration._cse_operation_plugins_enabledComponents.get('http_enableUpperTesterEndpoint', False),
+		'acmecse.plugins.bindings.http.HttpWebUI':					lambda : Configuration._cse_operation_plugins_enabledComponents.get('webui_enable', False),
+		'acmecse.plugins.database.PostgreSQLBinding':				lambda : Configuration.database_type == 'postgresql',
+		'acmecse.plugins.database.TinyDBBinding':					lambda : Configuration.database_type in ('tinydb', 'memory'),
+		'acmecse.plugins.runtime.Console':							lambda : Configuration.console_type == 'rich',
+		'acmecse.plugins.runtime.MinimalConsole':					lambda : Configuration.console_type == 'simple',
+		'acmecse.plugins.runtime.Statistics':						lambda : Configuration._cse_operation_plugins_enabledComponents.get('statistics_enable', False),
+		'acmecse.plugins.runtime.TextUI':							lambda : Configuration._cse_operation_plugins_enabledComponents.get('textui_enable', False),	
+		'acmecse.plugins.services.ActionManager':					lambda : Configuration._cse_operation_plugins_enabledComponents.get('actionManager_enable', True),	
+		'acmecse.plugins.services.AnnouncementManager':				lambda : Configuration._cse_operation_plugins_enabledComponents.get('announcementManager_enable', True),	
+		'acmecse.plugins.services.DASManager':						lambda : Configuration._cse_operation_plugins_enabledComponents.get('dasManager_enable', True),
+		'acmecse.plugins.services.GroupManager':					lambda : Configuration._cse_operation_plugins_enabledComponents.get('groupManager_enable', True),	
+		'acmecse.plugins.services.LocationManager':					lambda : Configuration._cse_operation_plugins_enabledComponents.get('locationManager_enable', True),	
+		'acmecse.plugins.services.RemoteCSEManager':				lambda : Configuration._cse_operation_plugins_enabledComponents.get('remoteCSEManager_enable', True),	
+		'acmecse.plugins.services.SemanticManager':					lambda : Configuration._cse_operation_plugins_enabledComponents.get('semanticManager_enable', True),	
+		'acmecse.plugins.services.TimeManager':						lambda : Configuration._cse_operation_plugins_enabledComponents.get('timeManager_enable', True),	
+		'acmecse.plugins.services.TimeSeriesManager':				lambda : Configuration._cse_operation_plugins_enabledComponents.get('timeSeriesManager_enable', True),	
+		'acmecse.plugins.services.TriggerRequestManager':			lambda : Configuration._cse_operation_plugins_enabledComponents.get('triggerRequestManager_enable', True),
+
+		'acmecse.plugins.defaults.DefaultTriggerRequestHandler':	lambda : Configuration._cse_operation_plugins_enabledComponents.get('triggerRequestManager_enable', False),	 # Depend on: TriggerRequestManager.
 	}
-	"""	Dictionary of plugin checks. The keys are the plugin names, the values are callables that take the plugin name as an argument and return a boolean indicating whether the plugin should be loaded. This is used to determine which plugins to load based on the configuration. """
+	"""	Dictionary of plugin checks. The keys are the plugin names, the values are callables that take the 
+		plugin name as an argument and return a boolean indicating whether the plugin should be loaded. 
+		This is used to determine which plugins to load based on the configuration. 
+		
+		Default handlers may depend on other plugins.
+	"""
 
 	def startup(self) -> None:
 		"""	Runtime instance of the `PluginManager`. """
@@ -85,11 +117,13 @@ class PluginManager(PM):
 					directory (str): The directory to load plugins from.
 					packagePath (str): The package path for the plugins.
 			"""
+			plugins: dict[str, PluginInfo] = {}
 			try:
-				self.loadPlugins(directory=directory, 
-								 packagePath=packagePath, 
-								 pluginFilter=_allowPlugin,
-								 replace=Configuration.cse_operation_plugins_replace)
+				plugins = self.loadPlugins(directory=directory, 
+										   packagePath=packagePath, 
+										   pluginFilter=_allowPlugin,
+										   replace=Configuration.cse_operation_plugins_replace,
+										   timeout=Configuration.cse_operation_plugins_timeout)
 			except NotADirectoryError:
 				# Ignore if the directory does not exist
 				L.isDebug and L.logDebug(f'Plugin directory not found: {directory}')
@@ -97,12 +131,19 @@ class PluginManager(PM):
 				L.logErr(f'Error loading plugin : "{sys.exc_info()[2].tb_frame.f_code.co_filename}": {e}')
 				raise
 
+			# Register the loaded plugins with the InterceptorManager
+			for plugin in plugins.values():
+				if isinstance(plugin.instance, Interceptor):
+					interceptorManager.register(plugin.instance, plugin.name)
+
 		# Load system plugins
 		_loadPluginsFromDirectory(f'{Configuration.moduleDirectory}/plugins/database', 'acmecse.plugins.database')
+		_loadPluginsFromDirectory(f'{Configuration.moduleDirectory}/plugins/defaults', 'acmecse.plugins.defaults')
 		_loadPluginsFromDirectory(f'{Configuration.moduleDirectory}/plugins/runtime', 'acmecse.plugins.runtime')
 		_loadPluginsFromDirectory(f'{Configuration.moduleDirectory}/plugins/services', 'acmecse.plugins.services')
 		_loadPluginsFromDirectory(f'{Configuration.moduleDirectory}/plugins/bindings', 'acmecse.plugins.bindings')
 		_loadPluginsFromDirectory(f'{Configuration.moduleDirectory}/plugins/bindings/http', 'acmecse.plugins.bindings.http')
+		_loadPluginsFromDirectory(f'{Configuration.moduleDirectory}/plugins/interceptors', 'acmecse.plugins.interceptors')
 
 		# Load user plugins from the plugins directory. This is done after loading the system plugins.
 		# The list of disabled plugins is also applied to the user plugins. 
@@ -164,7 +205,7 @@ class PluginManager(PM):
 		L.isInfo and L.log('Shutting down and unloading plugins')
 		self.stopPlugins(tags=tags, excludedTags=excludedTags)
 		self.unresolvePlugins()	# Unresolve plugins after stopping them to clean up injected dependencies and set plugin instances to None
-		self.unloadPlugins()	# This implicitly stops the plugins as well
+		self.unloadPlugins(tags)	# This implicitly stops the plugins as well
 		L.isInfo and L.log('Plugins stopped and unloaded')
 		return True
 

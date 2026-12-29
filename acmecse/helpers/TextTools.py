@@ -470,7 +470,39 @@ def limitLines(text:str, maxLines:int, cont:str = '...') -> str:
 		return '\n'.join(lines)
 	return text
 
-def simpleMatch(st:str, pattern:str, star:Optional[str] = '*', ignoreCase:bool = False) -> bool:
+
+def truncateMiddle(s: str, n: int = 4) -> str:
+	"""	Truncate a string in the middle and replace the truncated part with an ellipsis.
+
+		Args:
+			s: The string to truncate.
+			n: The number of characters to keep at the beginning and end of the string.
+
+		Return:
+			The truncated string.
+	"""
+	if len(s) <= 2 * n:
+		return s
+	return f'{s[:n]}...{s[-n:]}'
+
+
+def toHumanSize(size: int|float) -> str:
+	"""	Format a size in bytes as a short human readable string with a binary unit, e.g. *12.3 GB*.
+
+		Args:
+			size: The size in bytes.
+
+		Return:
+			The formatted size. Sizes below 1 KB are shown without a decimal place.
+	"""
+	for unit in ('B', 'KB', 'MB', 'GB', 'TB', 'PB'):
+		if abs(size) < 1024.0 or unit == 'PB':
+			break
+		size /= 1024.0
+	return f'{size:.0f} {unit}' if unit == 'B' else f'{size:.1f} {unit}'
+
+
+def simpleMatch(st: str, pattern: str|list[str], star: Optional[str] = '*', ignoreCase: bool = False) -> bool:
 	r"""	Simple string match function. 
 
 		This class supports the following expression operators:
@@ -486,21 +518,21 @@ def simpleMatch(st:str, pattern:str, star:Optional[str] = '*', ignoreCase:bool =
 		pattern is implicit "^<pattern>$".
 
 		Examples:
-			"hello" - "h?llo" -> True
-			
-			"hello" - "h?lo" -> False
 
-			"hello" - "h\*lo" -> True
+			| "hello" - "h?llo" -> True
+			| "hello" - "h?lo" -> False
+			| "hello" - "h\*lo" -> True
+			| "hello" - "h\*" -> True
+			| "hello" - "\*lo" -> True
+			| "hello" - "\*l?" -> True
 
-			"hello" - "h\*" -> True  
-
-			"hello" - "\*lo" -> True  
-
-			"hello" - "\*l?" -> True  
-
+		
+		A pattern can also be a list of patterns. In this case, the string is tested against 
+		all patterns and if one matches then the function returns True.
+		
 		Args:
 			st: string to test
-			pattern: the pattern string
+			pattern: the pattern string or a list of pattern strings
 			star: optionally specify a different character as the star character
 			ignoreCase: ignore case in the comparison
 		
@@ -508,7 +540,7 @@ def simpleMatch(st:str, pattern:str, star:Optional[str] = '*', ignoreCase:bool =
 			Boolean indicating a match.
 	"""
 
-	def _simpleMatchStar(st:str, pattern:str) -> bool:
+	def _simpleMatchStar(st: str, pattern: str) -> bool:
 		""" Recursively eat up a string when the pattern is a star at the beginning
 			or middle of a pattern.
 
@@ -528,7 +560,7 @@ def simpleMatch(st:str, pattern:str, star:Optional[str] = '*', ignoreCase:bool =
 		return True
 	
 
-	def _simpleMatchPlus(st:str, pattern:str) -> bool:
+	def _simpleMatchPlus(st: str, pattern: str) -> bool:
 		""" Recursively eat up a string when the pattern is a plus at the beginning
 			or middle of a pattern.
 
@@ -550,7 +582,7 @@ def simpleMatch(st:str, pattern:str, star:Optional[str] = '*', ignoreCase:bool =
 		return True
 
 
-	def _simpleMatch(st:str, pattern:str) -> bool:
+	def _simpleMatch(st: str, pattern: str) -> bool:
 		""" Recursively eat up a string for a match pattern.
 
 			Args:
@@ -657,5 +689,11 @@ def simpleMatch(st:str, pattern:str, star:Optional[str] = '*', ignoreCase:bool =
 
 		# End of matches
 		return stIndex == stLen-1
-	
-	return _simpleMatch(st, pattern)
+
+	# Main function body of simpleMatch
+	if isinstance(pattern, str):
+		pattern = [ pattern ]
+	for p in pattern:
+		if _simpleMatch(st, p):
+			return True	
+	return False

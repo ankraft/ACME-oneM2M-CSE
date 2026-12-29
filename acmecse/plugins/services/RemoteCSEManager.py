@@ -27,7 +27,7 @@ from acmecse.resources.CSR import CSR
 from acmecse.resources.CSEBase import CSEBase, getCSE
 from acmecse.resources.Resource import Resource
 from acmecse.runtime.Configuration import Configuration, ConfigurationError
-from acmecse.runtime.EventManager import EventManager, eventHandler, onEvent, EventData, eventManager
+from acmecse.runtime.EventManager import eventHandler, onEvent, EventData, eventManager
 from acmecse.runtime.Logging import Logging as L
 from acmecse.runtime.PluginSupport import plugin, start, stop, restart, configure, validate, requires
 
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 	from acmecse.services.Dispatcher import Dispatcher
 	from acmecse.services.RequestManager import RequestManager
 	from acmecse.services.SecurityManager import SecurityManager
+	from acmecse.services.Validator import Validator
 
 
 @eventHandler
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
 @requires(factory='acmecse.runtime.Factory')
 @requires(request='acmecse.services.RequestManager')
 @requires(security='acmecse.services.SecurityManager')
+@requires(validator='acmecse.services.Validator')
 class RemoteCSEManager(object):
 	"""	This class defines functionalities to handle remote CSE/CSR registrations.
 	"""
@@ -64,6 +66,9 @@ class RemoteCSEManager(object):
 
 	security: SecurityManager = None
 	"""	Injected SecurityManager instance. """
+
+	validator: Validator = None
+	"""	Injected Validator instance. """
 
 
 	__slots__ = (
@@ -417,7 +422,7 @@ class RemoteCSEManager(object):
 
 		# If this is the registrar CSR that has been updated, then update own CSEBase, and perhaps descendant CSRs
 		csrCsi = csr.csi
-		if csrCsi == self.registrarConfig.cseID:
+		if self.registrarConfig and csrCsi == self.registrarConfig.cseID:
 			L.isDebug and L.logDebug('Update of registrar CSR detected')
 
 			# add authentication information to the CSR's POA if necessary and available
@@ -437,6 +442,9 @@ class RemoteCSEManager(object):
 			# The registrar obviously has changed something.
 			self.registrarConfig._registrarCSEBaseResource = self._retrieveRegistrarCB(self.registrarConfig) # retrieve the remote CSEBase
 
+		elif csrCsi not in self.descendantCSR:
+			L.isWarn and L.logWarn(f'Update of unknown CSR detected: {csrCsi}. Ignoring update.')
+			
 		else:
 			# This is any registree CSR that has been updated
 
@@ -549,6 +557,8 @@ class RemoteCSEManager(object):
 				L.isDebug and L.logDebug('No local CSR found, trying to delete remote CSR first')
 				self._deleteOwnCSRonRegistrarCSE(registrarConfig)
 				rsc = ResponseStatusCode.DELETED
+			except NOT_FOUND: # expected if the remote CSR does not exist
+				rsc = ResponseStatusCode.NOT_FOUND
 			except ResponseException as e:
 				rsc = e.rsc
 
@@ -597,9 +607,9 @@ class RemoteCSEManager(object):
 
 				L.isDebug and L.logDebug(f'Requesting remote CSEBase: {eachCsr.csi} originator: {originator}')
 				res = self.request.handleSendRequest(CSERequest(op=Operation.RETRIEVE,
-															   to=to,
-															#    originator=RC.cseCsi)
-															   originator=originator)
+																to=to,
+																originator=originator,
+																rvi=RC.releaseVersion)
 													)[0].result		# there should be at least one result
 				if res.rsc != ResponseStatusCode.OK:
 					L.isWarn and L.logWarn(f'Registree CSE unreachable. Removing CSR: {eachCsr.rn if eachCsr else ""}')
@@ -664,7 +674,7 @@ class RemoteCSEManager(object):
 
 		# add authentication information to the CSR's POA if necessary and available
 		# TODO is this really only the registrar CSE?
-		if registrarConfig.cseID == self.registrarConfig.cseID:
+		if self.registrarConfig and registrarConfig.cseID == self.registrarConfig.cseID:
 			self._updateLocalCSRAuthInfo(csrResource)
 
 		# add local CSR and ACP's
@@ -746,6 +756,7 @@ class RemoteCSEManager(object):
 														_directURL=registrarConfig.csrOnRegistrarSRN,	# Fallback, because there might be no registration yet
 														originator=registrarConfig.originator,
 														ct=cast(ContentSerializationType, registrarConfig.serialization),
+														rvi=registrarConfig.registrarSelectedReleaseVersion,
 						  								credentials=registrarConfig.security.credentials)
 										   )[0].result	# there should be at least one result
 		if not res.rsc == ResponseStatusCode.OK:
@@ -788,6 +799,7 @@ class RemoteCSEManager(object):
 														ty=ResourceTypes.CSR, 
 														pc=csrResource.asDict(),
 														ct=cast(ContentSerializationType, registrarConfig.serialization),
+														rvi=registrarConfig.registrarSelectedReleaseVersion,
 														credentials=registrarConfig.security.credentials)
 										   )[0].result	# there should be at least one result
 		# The result contains the transmitted data in .data, even when it is an error.
@@ -841,6 +853,7 @@ class RemoteCSEManager(object):
 														originator=registrarConfig.originator,
 														pc=csr.asDict(), 
 														ct=cast(ContentSerializationType, registrarConfig.serialization),
+														rvi=registrarConfig.registrarSelectedReleaseVersion,
 														credentials=registrarConfig.security.credentials)
 										   )[0].result	# there should be at least one result
 		if res.rsc not in [ ResponseStatusCode.UPDATED, ResponseStatusCode.OK ]:
@@ -868,6 +881,7 @@ class RemoteCSEManager(object):
 															_directURL=registrarConfig.registrarCSEURL,	# Fallback, because there might be no registration yet
 													  		originator=registrarConfig.originator,
 															ct=cast(ContentSerializationType, registrarConfig.serialization),
+															rvi=registrarConfig.registrarSelectedReleaseVersion,
 															credentials=registrarConfig.security.credentials)
 											)[0].result	# there should be at least one result
 
@@ -905,6 +919,7 @@ class RemoteCSEManager(object):
 														_directURL=registrarConfig.registrarCSEURL,	# Fallback, because there might be no registration yet
 														originator=registrarConfig.originator,
 														ct=cast(ContentSerializationType, registrarConfig.serialization),
+														rvi=registrarConfig.registrarSelectedReleaseVersion,
 														credentials=registrarConfig.security.credentials)
 										   )[0].result	# there should be at least one result
 
@@ -937,17 +952,20 @@ class RemoteCSEManager(object):
 		if localRegistrarCSR.spi != csebase.spi:
 			L.isDebug and L.logDebug(f'Updating CSEBase.spi to {localRegistrarCSR.spi}, was: {csebase.spi}')
 			csebase.setAttribute('spi', localRegistrarCSR.spi)
-			self.registrarConfig.spID = localRegistrarCSR.spi	# also update the registrarConfig spID
+			if self.registrarConfig:
+				self.registrarConfig.spID = localRegistrarCSR.spi	# also update the registrarConfig spID
 			updatedAttributes['spi'] = localRegistrarCSR.spi
 	
 		if localRegistrarCSR.ici != csebase.ici:
 			L.isDebug and L.logDebug(f'Updating CSEBase.ici to {localRegistrarCSR.ici}, was: {csebase.ici}')
 			csebase.setAttribute('ici', localRegistrarCSR.ici)
-			self.registrarConfig.INCSEcseID = localRegistrarCSR.ici	# also update the registrarConfig INCSEcseID
+			if self.registrarConfig:
+				self.registrarConfig.INCSEcseID = localRegistrarCSR.ici	# also update the registrarConfig INCSEcseID
 			updatedAttributes['ici'] = localRegistrarCSR.ici
 	
 		if updatedAttributes:
-			self.registrarConfig.reInit()	# re-initialize the registrarConfig with the new values
+			if self.registrarConfig:
+				self.registrarConfig.reInit()	# re-initialize the registrarConfig with the new values
 			csebase.dbUpdate()
 
 		return updatedAttributes
@@ -993,8 +1011,9 @@ class RemoteCSEManager(object):
 		for eachCsr in resourceList:
 			if _id.startswith(eachCsr.csi):
 				break	# found a matching CSR
-		else: # Not found, so not registered
-			raise NOT_FOUND(L.logDebug(f'Not registered to remote CSE to send request: {id}'))
+		# else: # Not found, so not registered
+
+		# 	raise NOT_FOUND(L.logDebug(f'Not registered to remote CSE to send request: {id}'))
 			
 		# Assign fallback originator
 		if not originator:
@@ -1004,7 +1023,8 @@ class RemoteCSEManager(object):
 		L.isDebug and L.logDebug(f'Retrieve remote resource id: {id}')
 		res = self.request.handleSendRequest(CSERequest(op=Operation.RETRIEVE,
 														to=id, 
-														originator=originator)
+														originator=originator,
+														rvi=RC.releaseVersion)
 											)[0].result		# there should be at least one result
 		if res.rsc != ResponseStatusCode.OK:
 			raise exceptionFromRSC(res.rsc)
@@ -1063,15 +1083,29 @@ class RemoteCSEManager(object):
 			ri = f'{ids[2]}_{ids[3]}'
 
 		# Search for a <CSR> that either has the csi attribute set, or that has the looked-for
-		# registree CSE as a descendant CSE. This could also bei the registrar CSE.
+		# registree CSE as a descendant CSE. This could also be the registrar CSE.
 
+		# First, try whether the directly registered CSEs (either registrar or registree) are the target
+		# If this is not the case (the exception) then try to find a descendant CSE (from one of the registree CSEs)
 		try:
-			registeredCSR = self.dispatcher.retrieveLocalResource(ri=ri)
+			targetCSE = self.dispatcher.retrieveLocalResource(ri=ri)
 		except ResponseException as e:
-			L.isDebug and L.logDebug(f'getCSRFromPath: {e.dbg}')
-			registeredCSR = getCSRWithDescendant(f'/{ri}')
-		# L.logWarn(registeredCSR)
-		return registeredCSR, ids
+			L.isDebug and L.logDebug(f'getCSRFromPath: {e.dbg}. Trying to find a descendant CSE')
+			targetCSE = getCSRWithDescendant(f'/{ri}')
+
+		# If there is still no target CSE found, try to retrieve the registrar CSE if registered to send the request "upwards"
+		if targetCSE is None:
+			if self.registrarConfig and self.registrarConfig._registrarCSEBaseResource: # If registrar is registered
+				L.isWarn and L.logWarn(f'getCSRFromPath: No registered or descendant CSE found. Trying to retrieve registrar CSE to forward the request.')
+				try:
+					targetCSE = self.dispatcher.retrieveLocalResource(ri=self.registrarConfig.localCSRRN)
+				except ResponseException as e:
+					raise NOT_FOUND(L.logWarn(f'getCSRFromPath: Failed to retrieve registrar CSE. Not registered.'))
+			else:
+				# No path found, no registrar -> cannot forward the request
+				raise NOT_FOUND(L.logWarn(f'getCSRFromPath: Cannot forward request. Not registered to registrar CSE.'))
+		
+		return targetCSE, ids
 
 
 	def getRemoteCSEBaseAddress(self, csi:str) -> Optional[str]:
@@ -1087,9 +1121,13 @@ class RemoteCSEManager(object):
 		"""
 		if csi == RC.cseCsi:
 			return f'{RC.cseCsi}/{RC.cseRi}'
-		if (csr := self.getCSRFromPath(csi))[0] is None:
+		try:
+			if (csr := self.getCSRFromPath(csi))[0] is None:
+				return None
+			return csr[0].cb
+		except ResponseException as e:
+			L.isWarn and L.logWarn(f'getRemoteCSEBaseAddress: Failed to retrieve CSR for CSI: {csi}. {e.dbg}')
 			return None
-		return csr[0].cb
 
 
 	def updateRemoteDescendantCSR(self, data: JSON, target: Optional[list[str] | str]=None) -> None:
@@ -1115,6 +1153,7 @@ class RemoteCSEManager(object):
 			res = self.request.handleSendRequest(CSERequest(op=Operation.UPDATE, 
 															to=f'{self.descendantCSR[csrID][0].cb}{RC.cseCsi}', 
 															originator=RC.cseCsi, 
+															rvi=RC.releaseVersion,
 															pc=data))[0].result		# there should be at least one result
 			if res.rsc != ResponseStatusCode.UPDATED:
 				L.isWarn and L.logWarn(f'Error updating descendant CSR: {csrID} RSC: {int(res.rsc)} dbg: {res.data}')
@@ -1164,13 +1203,30 @@ class RemoteCSEManager(object):
 			if registrarConfig.spID == RC.cseSPid:
 				target['csi'] = source['csi']
 			else:
-				target['csi'] = f'{RC.cseSPid}{source.csi}' if forOwnCSR else f'{registrarConfig.spID}{source.csi}'	# prepend the SP-ID if it is not the same as the CSE's SP-ID
+				if forOwnCSR:
+					target['csi'] = f'{RC.cseSPid}{source.csi}'
+				else:
+					if isAbsolute(source.csi):
+						target['csi'] = source.csi	# already absolute, don't prepend SP-ID
+					else:
+						target['csi'] = f'{registrarConfig.spID}{source.csi}'	# prepend the SP-ID if it is not the same as the CSE's SP-ID
+
+
+				# target['csi'] = f'{RC.cseSPid}{source.csi}' if forOwnCSR else f'{registrarConfig.spID}{source.csi}'	# prepend the SP-ID if it is not the same as the CSE's SP-ID
 
 		if 'cb' not in registrarConfig.excludeCSRAttributes:
 			if registrarConfig.spID == RC.cseSPid:
 				target['cb'] = f'{source.csi}/{source.rn}'
 			else:
-				target['cb'] = f'{RC.cseSPid}{source.csi}/{source.rn}' if forOwnCSR else f'{registrarConfig.spID}{source.csi}/{source.rn}'	# prepend the SP-ID if it is not the same as the CSE's SP-ID
+				if forOwnCSR:
+					target['cb'] = f'{RC.cseSPid}{source.csi}/{source.rn}'
+				else:
+					if isAbsolute(source.csi):
+						target['cb'] = f'{source.csi}/{source.rn}'	# already absolute, don't prepend SP-ID
+					else:
+						target['cb'] = f'{registrarConfig.spID}{source.csi}/{source.rn}'	# prepend the SP-ID if it is not the same as the CSE's SP-ID	
+				# target['cb'] = f'{RC.cseSPid}{source.csi}/{source.rn}' if forOwnCSR else f'{registrarConfig.spID}{source.csi}/{source.rn}'	# prepend the SP-ID if it is not the same as the CSE's SP-ID
+
 
 		if 'dcse' not in registrarConfig.excludeCSRAttributes:
 			target['dcse'] = list(self.descendantCSR.keys())		# Always do this bc it might be different, even empty for an update
@@ -1201,14 +1257,24 @@ class RemoteCSEManager(object):
 		# Always remove some attributes
 		for attr in [ 'acpi' ]:
 			if attr in target:
-				target.delAttribute(attr, setNone = False)
+				target.delAttribute(attr, setNone=False)
 
 		# Remove attributes in updates
 		if isUpdate:
 			# rm some attributes
 			for attr in [ 'ri', 'rn', 'ct', 'lt', 'ty', 'cst', 'cb', 'csi']:
 				if attr in target:
-					target.delAttribute(attr, setNone = False)
+					target.delAttribute(attr, setNone=False)
+
+		# Remove attributes based on release restrictions
+		try:
+			_releases = [ registrarConfig.registrarSelectedReleaseVersion ]
+			for attr in target.attributeNames():
+				if not self.validator.isAttributeValidForAnyRelease(attr, ResourceTypes.CSR, _releases):
+					L.logWarn(f'Attribute {attr} is not valid for any of the selected target release: {registrarConfig.registrarSelectedReleaseVersion}. Removed.')
+					target.delAttribute(attr, setNone=False)
+		except Exception as e:
+			L.logErr(f'Error while removing attributes based on release restrictions: {e}')
 
 
 	#########################################################################
@@ -1238,6 +1304,7 @@ class RemoteCSEManager(object):
 			registrar.serialization = parser.get(section, 'serialization', fallback='json')
 			registrar.INCSEcseID = parser.get(section, 'INCSEcseID', fallback=None)
 			registrar.originator = parser.get(section, 'originator', fallback=None)
+			registrar.supportedReleaseVersions = parser.getlist(section, 'supportedReleaseVersions', fallback=None)		# type: ignore [attr-defined]
 
 
 		def parseRegistrarSecurity(section:str, registrar:CSERegistrar) -> None:

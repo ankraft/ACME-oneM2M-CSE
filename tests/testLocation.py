@@ -9,7 +9,7 @@
 
 import unittest, sys
 if '..' not in sys.path:
-	sys.path.append('..')
+	sys.path.insert(0, '..')
 from acmecse.etc.Types import ResourceTypes as T, ResponseStatusCode as RC
 from init import *
 		
@@ -1581,6 +1581,7 @@ def run(testFailFast:bool) -> TestResult:
 		'test_geoQueryMultiLinestringOutsidePolygon',
 		'test_geoQueryMultiLineContainsPoint',
 		'test_geoQueryMultiLineContainsPointFail',
+		'test_geoQueryPointIntersectsLineString',
 		'test_geoQueryPointIntersectsMultiLine',
 		'test_geoQueryPointIntersectsMultiLineFail',
 		'test_geoQueryLineStringIntersectsMultiLine',

@@ -180,7 +180,8 @@
 		"1028": "wifiClient",
 		"1029": "credentials",
 		"1030": "SIM",
-		"1031": "mobileNetwork"
+		"1031": "mobileNetwork",
+		"1032": "storage"
 	},
 	"m2m:multicastCapability" : {
 		"1": "MBMS",
@@ -433,6 +434,11 @@
 		"6": "Manchester",
 		"7": "JSON-LD"
 	},
+	"m2m:serializations" : {	// String value enum for content serializations
+		"xml": null,
+		"json": null,
+		"cbor": null
+	},
 	"dcfg:simStatus" : {
 		"0": "inactive",
 		"1": "active"
@@ -484,6 +490,12 @@
 		"2": "Sliding Window"
 	},
 	"m2m:triggerPurpose" : {
+		"1": "establishConnection",
+		"2": "registrationRequest",
+		"3": "executeCRUD",
+		"4": "enrolmentRequest"
+	},
+	"m2m:triggerStatus" : {
 		"1": "establishConnection",
 		"2": "registrationRequest",
 		"3": "executeCRUD",

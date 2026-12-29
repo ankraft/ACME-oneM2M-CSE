@@ -14,18 +14,20 @@
 from __future__ import annotations
 from typing import Any, Dict, Tuple, Optional, cast, Set
 
-import configparser, argparse, os, os.path, pathlib
+import configparser, argparse, os, os.path, pathlib, hashlib, json, shutil
+from datetime import datetime, timezone
 from copy import deepcopy
 from inspect import getmembers
 from dotenv import load_dotenv
 
 from rich.console import Console as RichConsole
+from rich.panel import Panel
+from rich.text import Text
 
 
 from ..etc.Constants import Constants as C
 from ..etc.Types import CSEType, ContentSerializationType, LogLevel, TreeMode, CSERegistrar
-from ..helpers.NetworkTools import getIPAddress
-from ..helpers.Zookeeper import Zookeeper
+from ..helpers.NetworkTools import getIPAddress, getMACAddress
 from ..helpers.ACMEConfiguration import ACMEConfiguration
 from ..runtime.EventManager import EventManager, EventData, eventManager
 
@@ -140,6 +142,10 @@ class Configuration(object):
 	cse_flexBlockingPreference:str = None
 	"""	The flex blocking preference for the CSE. """
 
+	cse_m2mExtID:str = None
+	"""	The external M2M-Ext-ID of the CSE. This is used to identify the CSE in a Network Service Entity (NSE). 
+		The M2M-Ext-ID must be in the format "<id>@<domain>" and must not contain a further "/" or white space. """
+	
 	cse_maxExpirationDelta:int = None
 	"""	The maximum expiration delta for resources. """
 
@@ -176,6 +182,9 @@ class Configuration(object):
 	cse_serviceProviderID:str = None
 	"""	The service provider ID of the CSE. """
 
+	cse_triggerRecipientID:int = None
+	"""	The trigger recipient ID of the CSE. This is used to identify the CSE in a Network Service Entity (NSE). """
+
 	cse_type:str|CSEType = None
 	"""	The type of the CSE. """
 
@@ -199,6 +208,19 @@ class Configuration(object):
 	"""	The target for balancing jobs. """
 
 
+	cse_operation_plugins_disabledPlugins:list[str] = None
+	"""	A list of disabled plugins. """
+
+	cse_operation_plugins_replace:bool = None
+	"""	Replace existing plugins with the same name. """
+
+	cse_operation_plugins_timeout:float = None
+	"""	Timeout for plugin methods in seconds. This is the default timeout for plugin methods if not set otherwise in the plugin decorators. """
+
+	_cse_operation_plugins_enabledComponents:dict[str, bool] = None
+	"""	An internal dictionary of enabled plugins. The keys are the component names, the values are booleans indicating whether the corresponding plugin is enabled. """
+
+
 	cse_operation_requests_enable:bool = None
 	"""	Enable or disable operation requests. """
 
@@ -206,14 +228,14 @@ class Configuration(object):
 	"""	The size of the operation requests. """
 
 
-	cse_operation_plugins_disabledPlugins:list[str] = None
-	"""	A list of disabled plugins. """
+	cse_operation_startup_configBackupCount:int = None
+	"""	Number of configuration file backups to keep when a configuration file is uploaded via the management endpoint. 0 disables backups. """
 
-	cse_operation_plugins_replace:bool = None
-	"""	Replace existing plugins with the same name. """
+	cse_operation_startup_delay:float = None
+	"""	Startup delay in seconds. This is the time the CSE waits before setting itself to the RUNNING state. """
 
-	_cse_operation_plugins_enabledComponents:dict[str, bool] = None
-	"""	An internal dictionary of enabled plugins. The keys are the component names, the values are booleans indicating whether the corresponding plugin is enabled. """
+	cse_operation_startup_guardDelay:float = None
+	"""	Startup guard delay in seconds. If the CSE is not in the RUNNING state after this time, then a shutdown is forced. """
 
 
 	cse_registrars:dict[str, CSERegistrar] = {}
@@ -269,6 +291,17 @@ class Configuration(object):
 	cse_service_timeSeries_enable:bool = False
 	"""	Enable or disable the time series service. This includes the TimeSeriesManager plugin and the related features in the CSE. """
 
+	cse_service_triggerRequest_enable: bool = False
+	"""	Enable or disable the trigger request service. This includes the TriggerRequestManager plugin and the related features in the CSE. """
+
+	cse_service_triggerRequest_initialTriggerDelay = 1.0
+	"""	The initial delay in seconds before the TriggerRequestManager starts handling a trigger request after it has been created. 
+		This delay is used to give the assigned NSE service handler plugin time to prepare for the trigger request. """
+
+	cse_service_triggerRequest_triggerCheckInterval = 1.0
+	"""	The interval in seconds to check for results of trigger requests that are still in the "processing" 
+		state. Must be greater than 0.0. """
+
 
 	database_type:str = None
 	"""	The type of the database. """
@@ -278,6 +311,12 @@ class Configuration(object):
 
 	database_backupPath:str = None
 	"""	The path for the database backup. """
+
+	database_backupCount:int = None
+	"""	The number of database backups (generations) to keep. 0 disables backups. """
+
+	database_backupInterval:int = None
+	"""	The interval for periodic database backups, in minutes. 0 means only at startup. """
 
 
 	database_tinydb_path:str = None
@@ -342,6 +381,12 @@ class Configuration(object):
 	http_timeout:float = None
 	"""	The timeout for HTTP requests. """
 
+	http_connectionPoolConnections:int = None
+	"""	Number of distinct peer hosts to keep a persistent connection pool for. """
+
+	http_connectionPoolMaxSize:int = None
+	"""	Number of connections kept open and reused per individual peer host. """
+
 
 	http_cors_enable:bool = None
 	"""	Enable or disable CORS. """
@@ -376,6 +421,15 @@ class Configuration(object):
 
 	http_security_tokenAuthFile:str = None
 	"""	The file for token authentication for HTTP. """
+
+	http_security_managementEndpointUser:str = None
+	"""	The user or token for the management endpoint. """
+
+	http_security_upperTesterEndpointUser:str = None
+	"""	The user or token for the upper tester endpoint. """
+
+	http_security_structureEndpointUser:str = None
+	"""	The user or token for the structure endpoint. """
 
 
 	http_wsgi_enable:bool = None
@@ -488,13 +542,16 @@ class Configuration(object):
 	"""	Enable or disable limits for CNT. """
 
 	resource_cnt_mni:int = None
-	"""	The MNI for CNT. """
+	"""	The MNI for CNT. This is the maximum number of instances in the container. """
 
 	resource_cnt_mbs:int = None
-	"""	The MBS for CNT. """
+	"""	The MBS for CNT. This is the maximum byte size for the whole container. """
 
 	resource_cnt_mia:int = None
-	"""	The MIA for CNT. """
+	"""	The MIA for CNT. This is the maximum instance age in seconds. """
+
+	resource_cnt_mbis:int = None
+	"""	The MBIS for CNT. This is the maximum byte size per instance. """
 
 
 	resource_fcnt_enableLimits:bool = None
@@ -527,6 +584,9 @@ class Configuration(object):
 	resource_sub_batchNotifyDuration:int = None
 	"""	The batch notify duration for SUB. """
 
+	resource_tgr_maxTriggerValidityTime: float = None
+	"""	The maximum trigger validity time for trigger requests. 
+		This is the maximum time in seconds that the CSE will wait for a trigger request to be validated before rejecting it. """
 
 	resource_ts_enableLimits:bool = None
 	"""	Enable or disable limits for TS. """
@@ -657,6 +717,12 @@ class Configuration(object):
 	configfile:str = None
 	""" The configuration file. """
 
+	_usingFallbackConfig:bool = False
+	""" True if the configuration file failed to load at startup and was replaced by a backup. """
+
+	_fallbackInfo:Optional[str] = None
+	""" Human-readable description of the configuration fallback, if one happened. """
+
 
 	_configurationDocs: Dict[str, str] = {}
 	""" The configuration values documentation as a dictionary. """
@@ -717,7 +783,7 @@ class Configuration(object):
 
 	# Internal print function that takes the headless setting into account
 	@staticmethod
-	def _print(msg:str, markup:Optional[bool]=True) -> None:
+	def _print(msg:str|Panel, markup:Optional[bool]=True) -> None:
 		"""	Print a message to the console. If the CSE is running in headless mode, then the message is not printed.
 		
 			Args:
@@ -735,7 +801,8 @@ class Configuration(object):
 			Args:
 				msg: The warning message to print.
 		"""
-		Configuration._print(f'[orange3][b u]Configuration Warning[/b u]\n{msg}[/orange3]\n')
+		# Configuration._print(f'[orange3][b u]Configuration Warning[/b u]\n{msg}[/orange3]\n')
+		Configuration._print(Panel(Text.from_markup(f'\n{msg}\n', justify='center'), border_style='orange3', title='Configuration Warning'))
 
 
 	@staticmethod
@@ -745,8 +812,60 @@ class Configuration(object):
 			Args:
 				msg: The error message to print.
 		"""
-		Configuration._print(f'[red][b u]Configuration Error[/b u]\n{msg}[/red]\n')
+		Configuration._print(Panel(Text.from_markup(f'\n{msg}\n', justify='center'), border_style='red', title='Configuration Error'))
 
+
+
+	@staticmethod
+	def configBackupDirectory() -> pathlib.Path:
+		"""	Return the backup directory for the current configuration file. Each configuration file
+			in the runtime directory has its own backup directory, so that several CSE instances
+			can share a runtime directory. The directory is not created here.
+
+			Returns:
+				The path of the backup directory.
+		"""
+		return pathlib.Path(Configuration.baseDirectory) / C.configBackupDirectory / os.path.basename(Configuration.configfile)
+
+
+	@staticmethod
+	def _tryConfigFallback(args:Optional[argparse.Namespace] = None) -> bool:
+		"""	Try to recover from a configuration file that failed to load by falling back to a backup.
+
+			This only happens if the broken file is exactly the file last uploaded via the management
+			endpoint. A manually edited configuration file is never replaced.
+
+			Args:
+				args: The arguments passed to `init()`.
+
+			Returns:
+				True if a backup was loaded successfully, False otherwise.
+		"""
+		if not Configuration.configfile:	# e.g. Zookeeper-based configuration
+			return False
+		backupDir = Configuration.configBackupDirectory()
+		try:
+			lastUploadHash = json.loads((backupDir / C.configBackupStateFile).read_text(encoding='utf-8'))['lastUploadHash']
+			currentHash = hashlib.sha256(pathlib.Path(Configuration.configfile).read_bytes()).hexdigest()
+		except Exception:	# No backups, or no readable state
+			return False
+		if currentHash != lastUploadHash:	# Edited manually since the last upload
+			Configuration._warning(f'Current configuration file has been manually edited since the last upload. Skipping fallback.')	
+			return False
+
+		brokenFile = backupDir / f'broken-{datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")}.ini'
+		shutil.move(Configuration.configfile, brokenFile)
+
+		i = 1
+		while (backupFile := backupDir / C.configBackupFile.format(i)).exists():
+			shutil.copyfile(backupFile, Configuration.configfile)
+			if Configuration.init(args):
+				Configuration._usingFallbackConfig = True
+				Configuration._fallbackInfo = f'The uploaded configuration file failed to load and was replaced by the backup "{backupFile}". The broken file was saved as "{brokenFile}".'
+				Configuration._error(f'{Configuration._fallbackInfo}\nPlease check the configuration.')
+				return True
+			i += 1
+		return False
 
 
 	@staticmethod
@@ -888,6 +1007,9 @@ class Configuration(object):
 
 		# Read the configuration from a Zookeeper server
 		else:
+			# Optimization: Only import the Zookeeper helper if necessary, because it is not needed for the normal file-based configuration
+			from ..helpers.Zookeeper import Zookeeper
+
 			try:
 				zk = Zookeeper(host=Configuration._args_zkHost, 
 				   			   port=Configuration._args_zkPort, 
@@ -915,22 +1037,24 @@ class Configuration(object):
 	
 		# Construct the default values that are used for interpolation
 		_defaults = {	'basic.config': {	
-							'baseDirectory' 		: Configuration.baseDirectory,					# points to the currenr working directory
-							'moduleDirectory' 		: Configuration.moduleDirectory,				# points to the acme module's directory
-							'initDirectory' 		: Configuration.initDirectory,					# points to the acme/init directory		
-							'hostIPAddress'			: getIPAddress(),								# provide the IP address of the host
-							'networkInterface'		: '0.0.0.0',									# The network interface to listen on for HTTP, CoAP, MQTT and WebSocket.
+							'baseDirectory' 		: Configuration.baseDirectory,							# points to the current working directory
+							'moduleDirectory' 		: Configuration.moduleDirectory,						# points to the acme module's directory
+							'initDirectory' 		: Configuration.initDirectory,							# points to the acme/init directory		
+							'hostIPAddress'			: getIPAddress(),										# provide the IP address of the host
+							'networkInterface'		: '0.0.0.0',											# The network interface to listen on for HTTP, CoAP, MQTT and WebSocket.
 							
-							'serviceProviderID'		: '//acme.example.com',							# The service provider ID of the CSE.
-							'registrarCseHost'		: getIPAddress(),								# The IP address of the registrar CSE
-							'registrarCsePort'		: 8080,											# The TCP port of the registrar CSE
-							'registrarCseID'		: '',											# The CSE-ID of the registrar CSE
-							'registrarCseName'		: '',											# The resource name of the registrar CSE's CSEBase
+							'serviceProviderID'		: f'//{C.exampleDomain}',								# The service provider ID of the CSE.
+							'm2mExtID'				: getMACAddress(colons=False) + f'@{C.exampleDomain}',	# The CSE's external M2M-Ext-ID
+							'triggerRecipientID'	: 10275,												# The trigger recipient ID of the CSE. This 10000 + 275 (sum of ACME in decimal ASCII values).
+							'registrarCseHost'		: getIPAddress(),										# The IP address of the registrar CSE
+							'registrarCsePort'		: 8080,													# The TCP port of the registrar CSE
+							'registrarCseID'		: '',													# The CSE-ID of the registrar CSE
+							'registrarCseName'		: '-',													# The resource name of the registrar CSE's CSEBase
 
-							'logLevel'				: 'debug',										# The main secret key for the CSE. 
-							'consoleTheme'			: 'dark',										# The theme for the console.
-							'consoleType'			: 'rich',										# The type of the console. Allowed values: "rich", "simple".
-							'secret'				: os.getenv('ACME_SECURITY_SECRET', 'acme'),	# The main secret key for the CSE. 
+							'logLevel'				: 'debug',												# The main secret key for the CSE. 
+							'consoleTheme'			: 'dark',												# The theme for the console.
+							'consoleType'			: 'rich',												# The type of the console. Allowed values: "rich", "simple".
+							'secret'				: os.getenv('ACME_SECURITY_SECRET', 'acme'),			# The main secret key for the CSE. 
 						}
 					}
 		# Load environment variables from .env file from the base directory, if it exists
@@ -942,7 +1066,7 @@ class Configuration(object):
 		# Check wether none of the environment variables has the same name as any of the default values in "basic.config"
 		for k in _defaults['basic.config'].keys():
 			if k in os.environ:
-				Configuration._warning(fr'The environment variable "{k}" conflicts with an option with the same name in the section \[[i]basic.config[/i]].\nPlease consider renaming the environment variable otherwise it cannot be used for interpolation in that section.')
+				Configuration._warning(fr'The environment variable "{k}" conflicts with an option with the same name in the section [b u]\[[i]basic.config[/i][/b u].\nPlease consider renaming the environment variable otherwise it cannot be used for interpolation in that section.')
 
 		# Add (empty) default for supported environment variables to the defaults dictionary for the interpolation during reading the configuration file
 		_envVariables = { e: os.getenv(e, '') if e not in _defaults else _defaults[e]
@@ -1176,6 +1300,8 @@ class ConfigurationError(Exception):
 #
 #	This happens at the end of the module, because the Configuration class must be
 #	initialized before the modules can be initialized.
+#
+#	TODO : Is there a better to import the modules without having to import them all here? Maybe using __init__.py and __all__?
 
 # Import all configuration modules
 
@@ -1194,6 +1320,7 @@ from ..runtime.configurations.ScriptingConfiguration import ScriptingConfigurati
 from ..runtime.configurations.SecurityServiceConfiguration import SecurityServiceConfiguration
 from ..runtime.configurations.StorageConfiguration import StorageConfiguration
 from ..runtime.configurations.SUBResourceConfiguration import SUBResourceConfiguration
+from ..runtime.configurations.TGRResourceConfiguration import TGRResourceConfiguration
 from ..runtime.configurations.TSBResourceConfiguration import TSBResourceConfiguration
 from ..runtime.configurations.TSResourceConfiguration import TSResourceConfiguration
 
@@ -1226,7 +1353,7 @@ _moduleConfigs = [
 	LCPResourceConfiguration(),
 	REQResourceConfiguration(),
 	SUBResourceConfiguration(),
-	TSResourceConfiguration(),
+	TGRResourceConfiguration(),
 	TSBResourceConfiguration(),
-
+	TSResourceConfiguration(),
 ]

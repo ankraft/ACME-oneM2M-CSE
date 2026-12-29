@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 from typing import Callable, cast, List, Optional, Sequence, Tuple, Any, TYPE_CHECKING
+
 from ..etc.Types import ResourceTypes, JSON, Operation, ResponseStatusCode, OriginatorType
 from ..etc.ResponseStatusCodes import NOT_FOUND, INTERNAL_SERVER_ERROR, CONFLICT
 from ..etc.DateUtils import utcTime, fromDuration
@@ -120,7 +121,7 @@ class Storage(metaclass=Singleton):
 
 		# Reset dbs?
 		if dbReset:
-			self.backupDB()	# In this case do a backup *before* removing everything.
+			self.backupDB('purge')	# In this case do a backup *before* removing everything.
 			self.purge()
 
 		else:
@@ -130,7 +131,7 @@ class Storage(metaclass=Singleton):
 				raise RuntimeError('DB error. Please check or remove database files.')
 		
 			# Make backup *after* validation, only when *not* reset
-			if not self.backupDB():
+			if not self.backupDB('startup'):
 				self.db.closeDB()
 				raise RuntimeError('DB Error')
 		
@@ -143,8 +144,9 @@ class Storage(metaclass=Singleton):
 			Return:
 				Always True.
 		"""
-		self.db.closeDB()
-		self.db = None
+		if getattr(self, 'db', None):	# The database may not be open yet, e.g. when shutting down during startup
+			self.db.closeDB()
+			self.db = None
 		L.isInfo and L.log('Storage shut down')
 		return True
 
@@ -194,16 +196,27 @@ class Storage(metaclass=Singleton):
 			L.logErr(f'Error validating data files. Error in {dbFile} database.', exc = e)
 			return False
 		return True
-	
 
-	def backupDB(self) -> bool:
-		"""	Creating a backup from the DB to a sub directory.
+
+	#########################################################################
+	##
+	##	Backup Handling
+	##
+
+	def backupDB(self, occasion:str) -> bool:
+		"""	Create a backup of the database in the backup directory.
+
+			How the backup is stored, and whether backups are supported at all, is up to the database binding.
+			If the backup fails, the *backupFailed* event is raised.
+
+			Args:
+				occasion: Why the backup is made: *startup* or *purge*.
 
 			Return:
 				Boolean indicating the success of the backup operation.
 		"""
-		return self.db.backupDB(Configuration.database_backupPath)
-		
+		return self.db.backupDB(Configuration.database_backupPath, occasion)
+
 
 	#########################################################################
 	##
@@ -484,7 +497,9 @@ class Storage(metaclass=Singleton):
 
 			Args:
 				dct: A fragment dictionary to use as a filter for the search.
-				filter: An optional callback to provide additional filter functionality.
+				filter: An optional callback to provide additional filter functionality. 
+					The callback shall take a resource dictionary (without the resource type wrapper) as input and return a boolean 
+					indicating whether the resource should be included in the result.
 
 			Return:
 				List of `Resource` objects.

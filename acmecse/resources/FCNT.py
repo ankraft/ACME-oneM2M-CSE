@@ -9,14 +9,14 @@
 from __future__ import annotations
 from typing import Optional, TYPE_CHECKING
 
-from ..etc.Types import ResourceTypes, JSON
+from ..etc.Types import ResourceTypes, JSON, CSERequest
 from ..etc.Constants import Constants
 from ..etc.ResponseStatusCodes import OPERATION_NOT_ALLOWED, BAD_REQUEST
 from ..etc.ACMEUtils import getAttributeSize
 from ..etc.DateUtils import getResourceDate
 from ..runtime.Logging import Logging as L
 from ..runtime.Configuration import Configuration
-from ..runtime.EventManager import EventManager, EventData, eventManager	
+from ..runtime.EventManager import EventData, eventManager	
 from ..runtime.PluginSupport import requires
 from ..resources.Resource import Resource, internalAttributes, addToInternalAttributes
 from ..resources.ContainerResource import ContainerResource
@@ -41,7 +41,7 @@ class FCNT(ContainerResource):
 	validator: Validator = None
 	"""	Injected Validator instance. """
 
-	def __init__(self, dct:Optional[JSON]=None, typeShortname:Optional[str]=None, create:Optional[bool]=False) -> None:
+	def __init__(self, dct: Optional[JSON] = None, typeShortname: Optional[str] = None, create: Optional[bool] = False) -> None:
 		self.typeShortname = typeShortname
 		"""	Shortname of the flexContainer type. """
 
@@ -67,14 +67,15 @@ class FCNT(ContainerResource):
 		super().initialize(pi)
 
 
-	def activate(self, parentResource:Resource, originator:str) -> None:
-		super().activate(parentResource, originator)
+	def activate(self, parentResource: Resource, originator: str, request: Optional[CSERequest] = None) -> None:
+		super().activate(parentResource, originator, request)
 		
 		self.setAttribute('st', 0)
 
 		# Validate containerDefinition
 		if (t := self.validator.getFlexContainerSpecialization(self.typeShortname)):
-			if t[0] != self.cnd:
+			# Allow empty cnd for backward compatibility, but if present, it must match the specialization
+			if t[0] and t[0] != self.cnd:
 				raise BAD_REQUEST(L.logDebug(f'Wrong cnd: {self.cnd} for specialization: {self.typeShortname}. Must be: {t[0]}'))
 
 		# Calculate contentSize. Only the custom attribute
@@ -122,7 +123,8 @@ class FCNT(ContainerResource):
 	@criticalResourceSection('FCNT', 'update')	# Set an indicator that this resource is in update
 	def update(self, dct:Optional[JSON] = None, 
 					 originator:Optional[str] = None, 
-					 doValidateAttributes:Optional[bool] = True) -> None:
+					 doValidateAttributes:Optional[bool] = True,
+					 request: Optional[CSERequest] = None) -> None:
 
 		# Increment stateTag
 		self.setAttribute('st', self.st + 1)
@@ -154,7 +156,7 @@ class FCNT(ContainerResource):
 				# Remove the virtual resources and FCINs
 				self.cleanUpInstances()
 
-				super().update(dct, originator, doValidateAttributes)
+				super().update(dct, originator, doValidateAttributes, request)
 				return
 		
 		# fcied present in the final resource?
@@ -167,7 +169,7 @@ class FCNT(ContainerResource):
 				raise BAD_REQUEST('mni, mbs, or mia must not be present with values when fcied is not present')
 			
 			# We are done here
-			super().update(dct, originator, doValidateAttributes)
+			super().update(dct, originator, doValidateAttributes, request)
 			return
 		
 		# else: fcied IS present in the final resource

@@ -12,15 +12,16 @@
 from __future__ import annotations
 from typing import Optional, cast, TYPE_CHECKING
 
-from ..etc.Types import ResourceTypes, JSON, JSONLIST
-from ..etc.ResponseStatusCodes import NOT_ACCEPTABLE
+
+from ..etc.Types import ResourceTypes, JSON, JSONLIST, CSERequest
+from ..etc.ResponseStatusCodes import NOT_ACCEPTABLE, BAD_REQUEST
 from ..etc.DateUtils import getResourceDate
 from ..helpers.TextTools import findXPath
 from ..resources.Resource import Resource
 from ..resources.ContainerResource import ContainerResource
 from ..runtime.Logging import Logging as L
 from ..runtime.Configuration import Configuration
-from ..runtime.EventManager import EventManager, EventData, eventManager
+from ..runtime.EventManager import EventData, eventManager
 from ..runtime.PluginSupport import requires
 
 if TYPE_CHECKING:
@@ -64,8 +65,9 @@ class CNT(ContainerResource):
 		self.setAttribute('st', 0, overwrite=False)
 		super().initialize(pi)
 
-	def activate(self, parentResource: Resource, originator: str) -> None:
-		super().activate(parentResource, originator)
+	def activate(self, parentResource: Resource, originator: str, request: Optional[CSERequest] = None) -> None:
+		super().activate(parentResource, originator, request)
+
 
 		# Set the limits for this container if enabled
 		# TODO optimize this
@@ -73,7 +75,15 @@ class CNT(ContainerResource):
 			self.setAttribute('mni', Configuration.resource_cnt_mni, overwrite=False)
 			self.setAttribute('mbs', Configuration.resource_cnt_mbs, overwrite=False)
 			self.setAttribute('mia', Configuration.resource_cnt_mia, overwrite=False)
+			if Configuration.resource_cnt_mbis is not None:
+				self.setAttribute('mbis', Configuration.resource_cnt_mbis, overwrite=False)
 
+		# Check whether mbis ist set. If it is, then we need to check that it does not exceed mbs.
+		# If it does we need to raise a BAD_REQUEST error. 
+		mbis = self.mbis
+		if mbis is not None and self.mbs is not None and mbis > self.mbs:
+			raise BAD_REQUEST(L.logDebug('maxByteSizePerInstance cannot be greater than maxByteSize'))
+		
 		# register latest and oldest virtual resources
 		L.isDebug and L.logDebug(f'Registering latest and oldest virtual resources for: {self.ri}')
 
@@ -92,14 +102,22 @@ class CNT(ContainerResource):
 
 	def update(self, dct: JSON=None, 
 					 originator: Optional[str]=None, 
-					 doValidateAttributes: Optional[bool]=True) -> None:
+					 doValidateAttributes: Optional[bool]=True,
+					 request: Optional[CSERequest] = None) -> None:
 
+
+		# Checks for mbis update
+		mbsFinal = self.getFinalResourceAttribute('mbs', dct)
+		mbisFinal = self.getFinalResourceAttribute('mbis', dct)
+		if mbisFinal is not None and mbsFinal is not None and mbisFinal > mbsFinal:
+			raise BAD_REQUEST(L.logDebug('maxByteSizePerInstance cannot be greater than maxByteSize'))		
+			
 		# remember disr update first, handle later after the update
 		disrOrg = self.disr
 		disrNew = findXPath(dct, 'm2m:cnt/disr')	# TODO or pureResource?
 
 		# Generic update
-		super().update(dct, originator, doValidateAttributes)
+		super().update(dct, originator, doValidateAttributes, request)
 		
 		# handle disr: delete all <cin> when disr was set to TRUE and is now FALSE.
 		if disrOrg and disrNew == False:
@@ -210,7 +228,7 @@ class CNT(ContainerResource):
 		if mni is not None:
 			while cni > mni and cni > 0:
 				# Only instantiate the <cin> when needed here for deletion
-				cin = self.factory.resourceFromDict(cinsRaw[0])
+				cin = self.factory.resourceFromDict(cinsRaw[0])	# type: ignore [arg-type]
 				L.isDebug and L.logDebug(f'cni > mni: Removing <cin>: {cin.ri}')
 				# remove oldest
 				# Deleting a child must not cause a notification for 'deleteDirectChild'.
@@ -220,13 +238,13 @@ class CNT(ContainerResource):
 				cni -= 1	# decrement cni when deleting a <cin>
 
 		# Calculate cbs of remaining cins
-		cbs = sum([ each['cs'] for each in cinsRaw])
+		cbs = sum([ each['cs'] for each in cinsRaw])	# type: ignore [index, misc]
 
 		# check size
 		if mbs is not None:
 			while cbs > mbs and cbs > 0:
 				# Only instantiate the <cin> when needed here for deletion
-				cin = self.factory.resourceFromDict(cinsRaw[0])
+				cin = self.factory.resourceFromDict(cinsRaw[0])	# type: ignore [arg-type]
 				L.isDebug and L.logDebug(f'cbs > mbs: Removing <cin>: {cin.ri}')
 				# remove oldest
 				cbs -= cin.cs
@@ -246,7 +264,7 @@ class CNT(ContainerResource):
 		# oldest resource is the first in the list of cinsRaw.
 		# This means that we need to send an "update" event for the oldest resource.
 		if cin is not None and len(cinsRaw):
-			eventManager.changeResource(EventData(payload=(self.factory.resourceFromDict(cinsRaw[0]), self.getOldestRI())))	 # type: ignore [attr-defined]
+			eventManager.changeResource(EventData(payload=(self.factory.resourceFromDict(cinsRaw[0]), self.getOldestRI())))	 # type: ignore [arg-type]
 	
 		# End validating
 		self.__validating = False

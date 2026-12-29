@@ -15,7 +15,7 @@ from copy import deepcopy
 from ..etc.JSONUtils import pureResource
 from ..helpers.TextTools import findXPath
 from ..etc.Types import ResourceTypes, NotificationContentType
-from ..etc.Types import NotificationEventType, JSON
+from ..etc.Types import NotificationEventType, JSON, CSERequest
 from ..etc.ResponseStatusCodes import BAD_REQUEST, INTERNAL_SERVER_ERROR
 from ..runtime.Configuration import Configuration
 from ..runtime.Logging import Logging as L
@@ -56,8 +56,8 @@ class SUB(Resource):
 	"""
 
 
-	def activate(self, parentResource:Resource, originator:str) -> None:
-		super().activate(parentResource, originator)
+	def activate(self, parentResource:Resource, originator:str, request: Optional[CSERequest] = None) -> None:
+		super().activate(parentResource, originator, request)
 
 		# set batchNotify default attributes
 		if self.bn:		
@@ -86,6 +86,10 @@ class SUB(Resource):
 		# check whether an observed child resource type is actually allowed by the parent
 		if chty := self['enc/chty']:
 			self._checkAllowedCHTY(parentResource, chty)
+
+		# Check whether the subscription will be created with both "creator" and "enableEventNotificationOriginator" set in the request.
+		if self['cr'] is not None and self['eeno'] is not None:
+			raise BAD_REQUEST(L.logWarn(f'Creating subscription with both "creator" and "enableEventNotificationOriginator" set is not allowed.'))
 		
 		# "nsi" will be added later during the first stat recording
 
@@ -112,7 +116,8 @@ class SUB(Resource):
 
 	def update(self, dct: Optional[JSON] = None, 
 					 originator: Optional[str] = None, 
-					 doValidateAttributes: Optional[bool] = True) -> None:
+					 doValidateAttributes: Optional[bool] = True,
+					 request: Optional[CSERequest] = None) -> None:
 		previousNus = deepcopy(self.nu)
 
 		# We are validating the attributes here already because this actual update of the resource
@@ -137,6 +142,10 @@ class SUB(Resource):
 		if (net := findXPath(pure, 'enc/net')) and self._hasBlockingNET(net):
 			raise BAD_REQUEST(L.logDebug('Updates with any blocking Notification Event Type if not allowed.'))
 
+		# Check whether the subscription is being updated with "enableEventNotificationOriginator" set to true and "creator" is already set, which is not allowed.
+		if self['cr'] is not None and findXPath(dct, 'm2m:sub/eeno') is True:
+			raise BAD_REQUEST(L.logWarn(f'Updating subscription with both "creator" and "enableEventNotificationOriginator" set is not allowed.'))
+
 		# Handle changes to acrs (send deletion notifications)
 		if (newAcrs := findXPath(dct, 'm2m:sub/acrs')) is not None and self.acrs is not None:
 			for crsRI in set(self.acrs) - set(newAcrs):
@@ -144,7 +153,7 @@ class SUB(Resource):
 				self.notificationManager.sendDeletionNotification(crsRI, self.ri, self.cr)	# TODO ignore result?
 
 		# Do actual update
-		super().update(dct, originator, doValidateAttributes = False)
+		super().update(dct, originator, doValidateAttributes = False, request=request)
 		
 
 		# check whether an observed child resource type is actually allowed by the parent
@@ -174,8 +183,8 @@ class SUB(Resource):
 		# Test whether operationMonitor is specified and is a valid value
 		if newOm is not None:
 			for om in newOm:
-				if om.get('ops') is None and om.get('org') is None:
-					raise BAD_REQUEST(L.logDebug('Entries in enc/om must contain at least one of "ops" or "org"'))
+				if om.get('ops') is None and om.get('or') is None:
+					raise BAD_REQUEST(L.logDebug('Entries in enc/om must contain at least one of "ops" or "or"'))
 				
 		# ensure that enc isalways present
 		if self['enc'] is None:

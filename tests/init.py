@@ -31,7 +31,7 @@ from websockets.exceptions import ConnectionClosed
 
 # sys.path.append('../acme')
 if '..' not in sys.path:
-	sys.path.append('..')
+	sys.path.insert(0, '..')
 
 # CoAP Libraries
 from coapthon import defines	# actually this is the import from ACME
@@ -46,6 +46,7 @@ from acmecse.etc.Types import ContentSerializationType, Parameters, JSON, Operat
 import acmecse.helpers.OAuth as OAuth
 from acmecse.helpers import CoAPthonTools
 from acmecse.helpers.MQTTConnection import MQTTConnection, MQTTHandler
+from acmecse.helpers.TextTools import simpleMatch
 from acmecse.etc.Constants import Constants as C
 from acmecse.etc.ResponseStatusCodes import INTERNAL_SERVER_ERROR
 from config import *
@@ -283,6 +284,7 @@ schRN 	= 'testSCH'
 smdRN	= 'testSMD'
 subRN	= 'testSUB'
 stteRN	= 'testSTTE'
+tgrRN	= 'testTGR'
 tsRN	= 'testTS'
 tsbRN	= 'testTSB'
 tsiRN	= 'testTSI'
@@ -311,6 +313,7 @@ pdrURL 	= f'{ntpURL}/{pdrRN}'	# under the <ntp>
 pcuURL 	= f'{pchURL}/pcu'
 smdURL 	= f'{aeURL}/{smdRN}'	# under the <ae>
 subURL 	= f'{cntURL}/{subRN}'	# under the <cnt>
+tgrURL 	= f'{aeURL}/{tgrRN}'
 tsURL 	= f'{aeURL}/{tsRN}'
 tsBURL 	= f'{aeURL}/{tsbRN}'
 actrURL = f'{cntURL}/{actrRN}'
@@ -665,6 +668,19 @@ def sendHttpRequest(method:str, url:str, originator:str, ty:ResourceTypes=None, 
 				console.print(r.json())
 			except:
 				console.print(r.text)
+		
+		if RESOURCETREEAPIENABLED:
+			console.print(f'\n[b u]Resource Tree')
+			headers = {}	# type: ignore
+			addHttpAuthorizationHeader(headers)
+			if not httpSession:
+				createHttPSession()
+			response = httpSession.get(RTAPIURL, headers=headers)
+			if response.status_code == 200:
+				console.print(response.text)
+			response.close()
+		
+		console.rule(characters='.')
 
 	# return plain text
 	if (ct := r.headers.get('Content-Type')) is not None and ct.startswith('text/plain'):
@@ -1051,6 +1067,33 @@ def checkUpperTester() -> None:
 			console.print('[red]Connection to CSE not possible[/red]\nIs it running?')
 			shutdown()
 			quit(-1)
+
+
+def checkStructureAPI() -> None:
+	if RESOURCETREEAPIENABLED:
+		try:
+			headers = {} # type: ignore
+			addHttpAuthorizationHeader(headers)
+			if not httpSession:
+				createHttPSession()
+			response = httpSession.get(RTAPIURL, headers=headers)
+			match response.status_code:
+				case 200:
+					#print(f'Response from Upper Tester Interface: {response.headers.get(UTRSP)}')
+					pass
+				case 401:
+					console.print('[red]CSE requires authorization header')
+					console.print('Add authorization settings to the test suite configuration file')
+					quit(-1)
+				case _:
+					console.print('[red]Resource Tree API not enabeled in CSE or wrong root path[/red]')
+					console.print(r'Try enabling Resource Tree API with configuration setting: "\[http]:enableStructureEndpoint=True"')
+					quit(-1)
+		except (ConnectionRefusedError, requests.exceptions.ConnectionError):
+			console.print('[red]Connection to CSE not possible[/red]\nIs it running?')
+			shutdown()
+			quit(-1)
+
 		
 
 _lastHeaders:Parameters = None
@@ -1205,8 +1248,7 @@ def testCaseStart(name:str) -> None:
 		response.close()
 	if verboseRequests:
 		console.print('')
-		ln  = '=' * int((console.width - 11 - len(name)) / 2)
-		console.print(f'[dim]{ln}[ Start {name} ]{ln}')
+		console.rule(f'[ Start {name} ]', characters='=', style='bright_blue')
 
 
 
@@ -1225,8 +1267,7 @@ def testCaseEnd(name:str) -> None:
 		response.close()
 	if verboseRequests:
 		console.print('')
-		ln  = '=' * int((console.width - 9 - len(name)) / 2)
-		console.print(f'[dim]{ln}[ End {name} ]{ln}')
+		console.rule(f'[ End {name} ]', characters='=', style='bright_blue')
 
 
 def disableUpperTester() -> None:
@@ -1234,6 +1275,13 @@ def disableUpperTester() -> None:
 	"""
 	global UPPERTESTERENABLED
 	UPPERTESTERENABLED = False
+
+
+def disableStructureAPI() -> None:
+	"""	Disable the use of the resource tree structure API.
+	"""
+	global RESOURCETREEAPIENABLED
+	RESOURCETREEAPIENABLED = False
 
 
 def dacEnabled() -> bool:
@@ -1304,7 +1352,7 @@ if not verifyCertificate:
 class SimpleHTTPRequestHandler(BaseHTTPRequestHandler):
 		
 	def do_POST(self) -> None:
-		global nextNotificationResult
+		global nextNotificationResult, nextNotificationResponseBody
 
 		# Construct return header
 		# Always acknowledge the verification requests
@@ -1315,6 +1363,15 @@ class SimpleHTTPRequestHandler(BaseHTTPRequestHandler):
 		if C.hfRI in self.headers:
 			self.send_header(C.hfRI, self.headers[C.hfRI])
 		nextNotificationResult = ResponseStatusCode.OK
+
+		# If a response body was armed (eg. to mock a DAS consultation response), encode it
+		# and send it along with this response. Consumed once, like nextNotificationResult.
+		responseBody:Optional[bytes] = None
+		if nextNotificationResponseBody is not None:
+			responseBody = json.dumps(nextNotificationResponseBody).encode('utf-8')
+			self.send_header('Content-Type', 'application/json')
+			self.send_header('Content-Length', str(len(responseBody)))
+			nextNotificationResponseBody = None
 
 		# Get headers and content data
 		length = int(self.headers['Content-Length'])
@@ -1345,6 +1402,8 @@ class SimpleHTTPRequestHandler(BaseHTTPRequestHandler):
 			console.print('\n[b u]Sent Notification Response')
 			console.print(b''.join(self._headers_buffer).decode('UTF-8'))	# type: ignore[attr-defined]
 		self.end_headers()
+		if responseBody is not None:
+			self.wfile.write(responseBody)
 
 	def log_message(self, format:str, *args:int) -> None:
 		pass
@@ -1427,6 +1486,7 @@ lastNotification:JSON						= None
 lastNotificationHeaders:Parameters 			= {}
 lastNotificationArguments:Parameters 		= {}
 nextNotificationResult:ResponseStatusCode	= ResponseStatusCode.OK
+nextNotificationResponseBody:Optional[JSON]	= None
 
 def setLastNotification(notification:JSON) -> None:
 	global lastNotification
@@ -1442,11 +1502,21 @@ def getLastNotification(clear:bool = False, wait:float = 0.0) -> JSON:
 
 
 def clearLastNotification(nextResult:ResponseStatusCode = ResponseStatusCode.OK) -> None:
-	global lastNotification, lastNotificationHeaders, lastNotificationArguments, nextNotificationResult
+	global lastNotification, lastNotificationHeaders, lastNotificationArguments, nextNotificationResult, nextNotificationResponseBody
 	lastNotification = None
 	lastNotificationHeaders = None
 	lastNotificationArguments = None
 	nextNotificationResult = nextResult
+	nextNotificationResponseBody = None
+
+
+def setNextNotificationResponseBody(body:Optional[JSON] = None) -> None:
+	""" Set the JSON body to be sent back as the response to the next notification request.
+		Used to mock a notification target's (eg. a DAS) response content. Reset to *None*
+		(no body, today's default behaviour) by `clearLastNotification()`.
+	"""
+	global nextNotificationResponseBody
+	nextNotificationResponseBody = body
 
 
 def setLastNotificationHeaders(headers:Parameters) -> None:
@@ -1598,8 +1668,8 @@ def addTest(suite:unittest.TestSuite, case:unittest.TestCase) -> None:
 	if testCaseNames is None:
 		suite.addTest(case)
 
-	elif testCaseNames and case._testMethodName in testCaseNames:
-		testCaseNames.remove(case._testMethodName)
+	elif testCaseNames and simpleMatch(case._testMethodName, testCaseNames):
+		# testCaseNames.remove(case._testMethodName)
 		suite.addTest(case)
 
 
@@ -1620,11 +1690,8 @@ def addTests(suite:unittest.TestSuite, cls:Type[unittest.TestCase], cases:list[s
 			except ValueError as e:
 				console.print(f'[red]Test case "{case}" not found - skipping[/red]')
 
-	if testCaseNames is None:
-		for case in cases:
-			_addTest(case)
-	else:
-		for case in testCaseNames:
+	for case in cases:
+		if testCaseNames is None or simpleMatch(case, testCaseNames):
 			_addTest(case)
 
 

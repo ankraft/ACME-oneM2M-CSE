@@ -1,5 +1,5 @@
 #
-# PluginManager.py
+#	PluginManager.py
 #
 #	(c) 2025 by Andreas Kraft
 #	License: BSD 3-Clause License. See the LICENSE file for further details.
@@ -12,6 +12,8 @@ from dataclasses import dataclass
 import os, importlib, importlib.util, inspect, sys, copy
 from types import ModuleType
 from enum import IntEnum, auto
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
+
 
 from ..helpers.TextTools import simpleMatch
 
@@ -23,6 +25,9 @@ except ImportError:
 
 _tagType = '_pm_type'
 """ Internal tag to identify plugin classes and methods. """
+
+_tagTimeout = '_pm_timeout'
+""" Internal tag to specify a timeout for plugin methods. """
 
 _tagInstanceName = '_pm_instance_name'
 """ Internal tag to specify the attribute name under which the plugin instance should be accessible in the PluginManager. """
@@ -42,6 +47,9 @@ _tagEnpoints = '_pm_endpoints'
 _tagEndpointMap = '_pm_endpointMap'
 """ Internal tag to specify the endpoint map of the plugin. """
 
+_tagTimeoutMap = '_pm_endpointTimeoutMap'
+""" Internal tag to specify the endpoint timeout map of the plugin. """
+
 #
 #	Exceptions
 #
@@ -57,6 +65,22 @@ class DependencyError(PluginError):
 class PluginConfigurationError(PluginError):
 	""" Raised when a plugin is not configured correctly. """
 	pass
+
+class PluginNotFoundError(PluginError):
+	""" Raised when a plugin is not found. """
+	pass
+
+class PluginTimeoutError(PluginError):
+	""" Raised when a plugin method times out. """
+
+class EndpointNotFoundError(PluginError):
+	""" Raised when an endpoint is not found. """
+	pass
+
+class EndpointTimeoutError(PluginTimeoutError):
+	""" Raised when an endpoint method times out. """
+	pass
+
 
 class PluginState(IntEnum):
 	"""	Plugin states. """
@@ -99,6 +123,31 @@ class Dependency:
 	isFunction: bool = False	
 	""" Whether the dependency is a function (provided by @provide) """
 
+
+@dataclass
+class ServiceDefinition:
+	""" Dataclass to hold information about a service. """
+	pluginName: str
+	""" Name of the plugin that provides the service. """
+	tags: list[str]
+	""" List of tags associated with the service. """
+	metadata: dict[str, Any]
+	""" Metadata associated with the service. """
+	priority: int
+	""" Priority of the service. Lower values mean higher priority. """
+
+
+@dataclass
+class EndpointDefinition:
+	""" Dataclass to hold information about an endpoint. """
+	pluginName: str
+	""" Name of the plugin that provides the endpoint. """
+	endpointName: str
+	""" Name of the endpoint. """
+	signature: inspect.Signature
+	""" The signature of the endpoint method. """
+
+
 DependencyGraph = dict[type|str, list[Dependency]]
 """ Type alias for a dependency graph. The keys are (plugin) classes or names, and the values are lists of dependencies. """
 
@@ -122,6 +171,55 @@ providedFunctions: dict[str, Callable] = {}
 """ Dictionary to hold the provided functions. The keys are the function paths, 
 the values are the functions themselves.
 """
+
+_shuttingDown: bool = False
+""" Flag to indicate whether the CSE is shutting down. This is used to prevent 
+	starting new threads during shutdown, which can lead to deadlocks and other issues. """
+
+
+def _executePluginMethod(_func_: Callable, *args: Any, _timeout_: Optional[float] = None,  **kwargs: Any) -> Any:
+	""" Call a function with a timeout. If the function does not complete within the specified time, 
+		a PluginTimeoutError is raised. 
+
+		The timeout can be specified by setting the *_tagTimeout* attribute on the function.
+
+		If no timeout is specified, the function is called directly without the overhead of creating
+		a thread and executor.
+
+		Args:
+			_func_: The function to call.
+			_timeout_: The timeout for the function call.
+			*args: Positional arguments to pass to the function.
+			**kwargs: Keyword arguments to pass to the function.
+		
+		Returns:
+			The result of the function call.
+
+		Raises:
+			PluginTimeoutError: If the function does not complete within the specified time.
+
+	"""
+
+	timeout = _timeout_
+	# Without timeout, just call the function directly to avoid the overhead of creating a thread and executor.
+	if timeout is None and (timeout := getattr(_func_, _tagTimeout, None)) is None :
+		# Both the explicit timeout argument and the function's _tagTimeout attribute are None, so no timeout is set.
+		return _func_(*args, **kwargs)
+
+	if sys.is_finalizing() or _shuttingDown:
+		# If the interpreter is shutting down, we should not create new threads or executors, as this can lead to deadlocks and other issues. 
+		# Instead, we call the function directly and hope that it completes before the interpreter shuts down. If it does not, we will just exit without waiting for the function to complete.
+		return _func_(*args, **kwargs)
+	
+	# Otherwise execute the function in a separate thread and wait for the result with a timeout. 
+	try:
+		executor = ThreadPoolExecutor(max_workers=1)
+		future = executor.submit(_func_, *args, **kwargs)
+		return future.result(timeout=timeout)
+	except TimeoutError as e:
+		raise PluginTimeoutError(f"{_func_.__name__} timed out after {timeout}s") from e
+	finally:
+		executor.shutdown(wait=False)  # don't block waiting for the stuck thread
 
 
 @dataclass
@@ -202,14 +300,13 @@ class PluginInfo:
 		if self.state in (PluginState.INITIALIZED, ):
 			self.state = PluginState.RESOLVED
 			if self.onResolvedMethod:
-				self.onResolvedMethod(self.instance, copy.deepcopy(dependencies.get(self.pluginClass, [])))
+				_executePluginMethod(self.onResolvedMethod, self.instance, copy.deepcopy(dependencies.get(self.pluginClass, [])))
 
 	def start(self) -> None:
 		""" Start the plugin. """
 		if self.state in (PluginState.RESOLVED, PluginState.STOPPED):
-			# Start the plugin normally					
 			if self.startMethod:
-				self.startMethod(self.instance)
+				_executePluginMethod(self.startMethod, self.instance)
 			self.state = PluginState.RUNNING
 	
 
@@ -217,7 +314,7 @@ class PluginInfo:
 		""" Stop the plugin. """
 		if self.state in (PluginState.RUNNING, PluginState.PAUSED):
 			if self.stopMethod:
-				self.stopMethod(self.instance)
+				_executePluginMethod(self.stopMethod, self.instance)
 			self.state = PluginState.STOPPED
 
 
@@ -228,7 +325,7 @@ class PluginInfo:
 				return
 			case PluginState.RUNNING | PluginState.PAUSED:
 				if self.restartMethod:
-					self.restartMethod(self.instance)
+					_executePluginMethod(self.restartMethod, self.instance)
 				self.state = PluginState.RUNNING
 
 
@@ -236,7 +333,7 @@ class PluginInfo:
 		""" Pause the plugin. """
 		if self.state in (PluginState.RUNNING,):
 			if self.pauseMethod:
-				self.pauseMethod(self.instance)
+				_executePluginMethod(self.pauseMethod, self.instance)
 			self.state = PluginState.PAUSED
 
 
@@ -244,7 +341,7 @@ class PluginInfo:
 		""" Unpause the plugin. """
 		if self.state in (PluginState.PAUSED,):
 			if self.unpauseMethod:
-				self.unpauseMethod(self.instance)
+				_executePluginMethod(self.unpauseMethod, self.instance)
 			self.state = PluginState.RUNNING
 
 
@@ -252,14 +349,14 @@ class PluginInfo:
 		""" Configure the plugin. """
 		if self.state in (PluginState.INITIALIZED,):
 			if self.configureMethod:
-				self.configureMethod(self.instance, *args, **kwargs)
+				_executePluginMethod(self.configureMethod, self.instance, *args, **kwargs)
 
 
 	def validate(self, *args: Any, **kwargs: Any) -> None:
 		""" Validate the plugin configuration. """
 		if self.state in (PluginState.INITIALIZED,):
 			if self.validateMethod:
-				self.validateMethod(self.instance, *args, **kwargs)
+				_executePluginMethod(self.validateMethod, self.instance, *args, **kwargs)
 
 
 	def unresolve(self) -> None:
@@ -268,7 +365,7 @@ class PluginInfo:
 		if self.state in (PluginState.STOPPED, ):
 			self.state = PluginState.UNRESOLVED
 			if self.onUnresolvedMethod:
-				self.onUnresolvedMethod(self.instance, copy.deepcopy(dependencies.get(self.pluginClass, [])))
+				_executePluginMethod(self.onUnresolvedMethod, self.instance, copy.deepcopy(dependencies.get(self.pluginClass, [])))
 
 
 	def finalize(self) -> None:
@@ -277,7 +374,7 @@ class PluginInfo:
 		self.unresolve()
 		if self.state in (PluginState.INITIALIZED, PluginState.UNRESOLVED):
 			if self.finishMethod:
-				self.finishMethod(self.instance)
+				_executePluginMethod(self.finishMethod, self.instance)
 
 
 class PluginManager(metaclass=Singleton.Singleton):
@@ -303,9 +400,10 @@ class PluginManager(metaclass=Singleton.Singleton):
 
 	def loadPlugins(self, directory: str, 
 				 		  packagePath: str, 
-						  pluginFilter: Optional[Callable[[str], bool]]=None,
-						  replace: bool=False, 
-						  *args: Any, **kwargs: Any) -> None:
+						  pluginFilter: Optional[Callable[[str], bool]] = None,
+						  replace: bool = False, 
+						  timeout: Optional[float] = 1.0,
+						  *args: Any, **kwargs: Any) -> dict[str, PluginInfo]:
 		""" Load plugins from the specified directory. 
 
 			Plugins are initialized after loading according to their priority.
@@ -315,8 +413,13 @@ class PluginManager(metaclass=Singleton.Singleton):
 				packagePath: The package path to use for the plugins.
 				pluginFilter: A callback function to filter plugins. The function should take a plugin name as input and return True if the plugin should be loaded, False otherwise.
 				replace: Whether to replace already loaded plugins.
+				timeout: Optional timeout for plugins' methods.
 				*args: Positional arguments to pass to the plugin init methods.
 				**kwargs: Keyword arguments to pass to the plugin init methods.
+			
+			Returns:
+				A dictionary of the newly loaded plugins.
+				
 			Raises:
 				NotADirectoryError: If the directory does not exist.
 				KeyError: If a plugin is already loaded.
@@ -371,7 +474,7 @@ class PluginManager(metaclass=Singleton.Singleton):
 					newPlugins[pluginName] = PluginInfo(name=pluginName, 
 										 				module=module, 
 														state=PluginState.LOADED,
-														doc=module.__doc__.strip() if module.__doc__ else '',
+														doc=' '.join(module.__doc__.split()) if module.__doc__ else '',
 														fileName=fileName)
 
 				except Exception as e:
@@ -387,6 +490,8 @@ class PluginManager(metaclass=Singleton.Singleton):
 							plugin.pluginClass = obj
 							for _, method in inspect.getmembers(obj):
 								match getattr(method, _tagType, None):
+									case None:
+										continue # not a plugin method, ignore and continue for-loop
 									case 'init':
 										plugin.initMethod = method
 									case 'finish':
@@ -409,6 +514,9 @@ class PluginManager(metaclass=Singleton.Singleton):
 										plugin.onResolvedMethod = method
 									case 'onUnresolved':
 										plugin.onUnresolvedMethod = method
+								if getattr(method, _tagTimeout, None) is None:
+									setattr(method, _tagTimeout, timeout)	# set default timeout for plugin methods if not already set
+
 
 						case 'pluginClass' if plugin.pluginClass:
 							raise PluginConfigurationError(f'Plugin "{plugin.name}" has multiple plugin classes.')
@@ -464,6 +572,10 @@ class PluginManager(metaclass=Singleton.Singleton):
 
 		# Add new plugins to the main plugin list
 		self.plugins.update(newPlugins)
+		
+		# Return the newly loaded plugins
+		return newPlugins
+
 
 
 	def unloadPlugins(self, pluginNames: Optional[list[str]|str]=None) -> None:
@@ -838,6 +950,19 @@ class PluginManager(metaclass=Singleton.Singleton):
 					raise DependencyError(f'Class "{cls}" requires the provided instance "{dep.pluginName}" which could not be resolved. Is it missing?')
 
 
+	def shutdownStarted(self) -> bool:
+		"""	Indicating that the system is shutting down. This can be used to perform any necessary cleanup.
+			
+			However, this does not stop or unload the plugins, since we might want to perform some other cleanup.
+
+			Returns:
+				Always returns True.
+		"""
+		global _shuttingDown
+		_shuttingDown = True
+		return True
+
+
 	def __getattr__(self, name:str) -> Any:
 		""" Get the instance or plugin by name.
 
@@ -874,6 +999,17 @@ class PluginManager(metaclass=Singleton.Singleton):
 				True if a plugin instance with the given name exists, False otherwise.
 		"""
 		return hasattr(self, instanceName)
+	
+
+	def getPluginByName(self, name: str) -> Optional[PluginInfo]:
+		""" Get the plugin by name.
+
+			Args:
+				name: The name of the plugin to get.
+			Returns:
+				The PluginInfo object for the plugin, or None if not found.
+		"""
+		return self.plugins.get(name, None)
 	
 
 	def provide(self, moduleName: str, instance: Any) -> None:
@@ -983,12 +1119,85 @@ class PluginManager(metaclass=Singleton.Singleton):
 		return name in providedFunctions
 	
 
-	def callService(self, endpoint: str, tag: str|list[str], *args: Any, **kwargs: Any) -> list[tuple[Any, str]]:
-		"""	Call a service plugin endpoint. 
+	def services(self, tag: str | list[str] = None) -> list[ServiceDefinition]:
+		""" Get a list of all available services provided by the plugins. This is used to discover the available services and their endpoints.
 
 			Args:
+				tag: The tag of the plugin to get the services for. This is used to identify the plugin to get the services for. If multiple plugins with the same tag are found, all of them are returned in order of their priority. If None, all plugins are returned.
+			Returns:
+				A list of `ServiceDefinition` instances where each instance contains the pluginName, tags, and serviceMetadata.
+		"""
+		# Get the plugin instance for the given tag and endpoint
+		plugins = self.getPluginsByTag(tag, byPriority=True)
+		return [ ServiceDefinition(pluginName=p, tags=self.plugins[p].tags, metadata=i._service_metadata_, priority=self.plugins[p].priority) 
+		  		 for p, i in plugins 
+				 if hasattr(i, _tagEndpointMap) and i._pm_endpointMap ]
+
+
+	def endpoints(self, pluginName: str) -> list[EndpointDefinition]:
+		""" Get a list of all available endpoints provided by the plugin. 
+			This is used to discover the available endpoints and their metadata for a given plugin.
+
+			Args:
+				pluginName: The name of the plugin to get the endpoints for.
+			Returns:
+				A list of `EndpointDefinition` instances where each instance contains the pluginName, endpointName, and signature.
+			Raises:
+				PluginNotFoundError: If no plugin with the given name is found.
+		"""
+		try:
+			_i = self.plugins[pluginName].instance
+			if hasattr(_i, _tagEndpointMap) and _i._pm_endpointMap:
+				return [ EndpointDefinition(pluginName=pluginName, endpointName=endpoint, signature=inspect.signature(getattr(_i, func))) for endpoint, func in _i._pm_endpointMap.items() ]
+			else:
+				return []
+		except KeyError:
+			raise PluginNotFoundError(f'No plugin found with name: {pluginName}')
+
+
+	def callEndpoint(self, pluginName: str, endpoint: str, *args: Any, timeout:Optional[float] = None, **kwargs: Any) -> Any:
+		""" Call a service plugin endpoint. 
+
+			Args:
+				pluginName: The name of the plugin to call. This is used to identify the plugin instance.
 				endpoint: The endpoint of the plugin to call. This is used to identify the method to call on the plugin instance. The endpoint must be defined in the plugin class using the `endpoint` decorator.
-				tag: The tag of the plugin to call. This is used to identify the plugin to call. If multiple plugins with the same tag are found, all of them are called in order of their priority.
+				timeout: Optional timeout value for the endpoint method call. If None, the default timeout value defined in the plugin class or method is used.
+				*args: Positional arguments to pass to the endpoint method.
+				**kwargs: Keyword arguments to pass to the endpoint method.
+
+			Returns:
+				The result of the endpoint method call.
+
+			Raises:
+				PluginNotFoundError: If no plugin with the given name is found.
+				EndpointNotFoundError: If no plugin with the given endpoint is found.
+				EndpointTimeoutError: If the endpoint method call times out.
+		"""
+		try:
+			_i = self.plugins[pluginName].instance
+			if hasattr(_i, _tagEndpointMap) and endpoint in _i._pm_endpointMap:
+				# The actual endpoint method name is looked up in the plugin's endpoint map internally
+				# (see the @endpoint decorator and the ServicePlugin class and its __getattr__ method) 
+				func = getattr(_i, endpoint)
+				timeout = timeout if timeout is not None else func._pm_endpointTimeoutMap.get(endpoint, None)
+				try:
+					return _executePluginMethod(func, *args, _timeout_=timeout, **kwargs)
+				except PluginTimeoutError as e:
+					raise EndpointTimeoutError(f'Endpoint "{endpoint}" of plugin "{pluginName}" timed out after {timeout} seconds.') from e
+			else:
+				raise EndpointNotFoundError(f'No plugin found with name: {pluginName} and endpoint: {endpoint}')
+		except KeyError:
+			raise PluginNotFoundError(f'No plugin found with name: {pluginName}')
+
+
+	def callEndpoints(self, endpoint: str, *args: Any, tag: Optional[str]|list[str] = None, timeout: Optional[float] = None, **kwargs: Any) -> list[tuple[Any, str, dict[str, Any]]]:
+		"""	Call multiple service plugin endpoints. This is used to call the same endpoint on
+		 	multiple plugins that match the given tag(s). 
+			 
+			Args:
+				endpoint: The endpoint of the plugin to call. This is used to identify the method to call on the plugin instance. The endpoint must be defined in the plugin class using the `endpoint` decorator.
+				tag: The optional tag or tags of the plugin to call. This is used to identify the plugin to call. If multiple plugins with the same tag are found, all of them are called in order of their priority.
+				timeout: Optional timeout value for the endpoint method call. If None, the default timeout value defined in the plugin class or method is used.
 				*args: Positional arguments to pass to the endpoint method.
 				**kwargs: Keyword arguments to pass to the endpoint method.
 
@@ -996,21 +1205,28 @@ class PluginManager(metaclass=Singleton.Singleton):
 				The result of the endpoint method call. This is returned as a list of tuples of the form (result, pluginName) where result is the return value of the endpoint method and pluginName is the name of the plugin that was called.
 
 			Raises:
-				ValueError: If no plugin with the given tag and endpoint is found.
+				PluginNotFoundError: If no plugin with the given tag and endpoint is found.
 		"""
 
 		# Get the plugin instance for the given tag and endpoint
 		plugins = self.getPluginsByTag(tag, byPriority=True)
 		plugins = [ (p, i) for p, i in plugins if hasattr(i, _tagEndpointMap) and endpoint in i._pm_endpointMap ]
 		if not plugins:
-			raise ValueError(f'No plugin found with tag: {tag}')
+			raise PluginNotFoundError(f'No plugin found with tag: {tag}')
 		
-		result: list[tuple[Any, str]] = []
+		result: list[tuple[Any, str, dict[str, Any]]] = []
 		for pluginName, pluginInstance in plugins:
 			# Call the endpoint method on the plugin instance
 			# The actual endpoint method name is looked up in the plugin's endpoint map internally
 			# (see the @endpoint decorator and the ServicePlugin class) 
-			result.append((getattr(pluginInstance, endpoint)(*args, **kwargs), pluginName))
+			func = getattr(pluginInstance, endpoint)
+			timeout = timeout if timeout is not None else func._pm_endpointTimeoutMap.get(endpoint, None)
+			try:
+				result.append((_executePluginMethod(func, *args, _timeout_=timeout, **kwargs), 
+				   			   pluginName, 
+							   pluginInstance._service_metadata_))
+			except PluginTimeoutError as e:
+				raise EndpointTimeoutError(f'Endpoint "{endpoint}" of plugin "{pluginName}" timed out after {timeout} seconds.') from e
 
 			#return getattr(pluginInstance, endpoint)(*args, **kwargs)
 		return result
@@ -1021,76 +1237,236 @@ class PluginManager(metaclass=Singleton.Singleton):
 #	Decorators for plugin methods and classes
 #
 
-def _wrap(func: Callable, tagValue: str) -> Callable:
+def _wrap(func: Callable, tagValue: str, timeout: Optional[float] = None) -> Callable:
 	""" Helper function to wrap a function and set a tag attribute to the wrapper function.
 
 		Args:
 			func: The function to wrap.
 			tagValue: The tag value to set to the wrapper function.
+			timeout: Optional timeout value for the function.
+	
 		Returns:
 			The wrapped function.
 	"""
 
-	def wrapper(self :Any, *args :Any, **kwargs: Any) -> Callable:
+	def wrapper(self: Any, *args: Any, **kwargs: Any) -> Callable:
 		return func(self, *args, **kwargs)
 
 	setattr(wrapper, _tagType, tagValue)
-	return wrapper
+	setattr(wrapper, _tagTimeout, timeout)
+	return wrapper 
 
 
-def init(func: Callable) -> Callable: # type: ignore
-	""" Decorator to mark initialization functions in plugins. """
-	return _wrap(func, 'init')
+def init(func: Optional[Callable] = None, timeout: Optional[float] = None) -> Callable: # type: ignore
+	""" Decorator to mark initialization functions in plugins. 
+
+		Args:
+			func: The function to decorate. 
+			timeout: Optional timeout value for the function. 
+		
+		Returns:
+			The decorated function.
+	"""
+	if func is not None:
+		# called as @init without parentheses
+		return _wrap(func, 'init')
+
+	# called as @init(timeout=5.0), return a decorator
+	def decorator(f: Callable) -> Callable:
+		return _wrap(f, 'init', timeout=timeout)
+	return decorator
 
 
-def finish(func: Callable) -> Callable: # type: ignore
-	""" Decorator to mark finalization functions in plugins. """
-	return _wrap(func, 'finish')
+def finish(func: Optional[Callable] = None, timeout: Optional[float] = None) -> Callable: # type: ignore
+	""" Decorator to mark finalization functions in plugins. 
+
+		Args:
+			func: The function to decorate. 
+			timeout: Optional timeout value for the function. 
+		
+		Returns:
+			The decorated function.
+	"""
+	if func is not None:
+		# called as @finish without parentheses
+		return _wrap(func, 'finish')
+
+	# called as @init(timeout=5.0), return a decorator
+	def decorator(f: Callable) -> Callable:
+		return _wrap(f, 'finish', timeout=timeout)
+	return decorator
 
 
-def start(func: Callable) -> Callable: # type: ignore
+def start(func: Optional[Callable] = None, timeout: Optional[float] = None) -> Callable: # type: ignore
 	""" Decorator to mark start functions in plugins. """
-	return _wrap(func, 'start')
+	if func is not None:
+		# called as @start without parentheses
+		return _wrap(func, 'start')
+
+	# called as @start(timeout=5.0), return a decorator
+	def decorator(f: Callable) -> Callable:
+		return _wrap(f, 'start', timeout=timeout)
+	return decorator
 
 
-def stop(func: Callable) -> Callable: # type: ignore
-	""" Decorator to mark stop functions in plugins. """
-	return _wrap(func, 'stop')
+def stop(func: Optional[Callable] = None, timeout: Optional[float] = None) -> Callable: # type: ignore
+	""" Decorator to mark stop functions in plugins.
+
+		Args:
+			func: The function to decorate. 
+			timeout: Optional timeout value for the function. 
+		
+		Returns:
+			The decorated function.
+	"""
+	if func is not None:
+		# called as @stop without parentheses
+		return _wrap(func, 'stop')
+	
+	# called as @stop(timeout=5.0), return a decorator
+	def decorator(f: Callable) -> Callable:
+		return _wrap(f, 'stop', timeout=timeout)
+	return decorator
 
 
-def restart(func: Callable) -> Callable: # type: ignore
-	""" Decorator to mark restart functions in plugins. """
-	return _wrap(func, 'restart')
+def restart(func: Optional[Callable] = None, timeout: Optional[float] = None) -> Callable: # type: ignore
+	""" Decorator to mark restart functions in plugins.
+
+		Args:
+			func: The function to decorate. 
+			timeout: Optional timeout value for the function. 
+		
+		Returns:
+			The decorated function.
+	"""
+	if func is not None:
+		# called as @restart without parentheses
+		return _wrap(func, 'restart')
+
+	# called as @restart(timeout=5.0), return a decorator
+	def decorator(f: Callable) -> Callable:
+		return _wrap(f, 'restart', timeout=timeout)
+	return decorator
 
 
-def pause(func: Callable) -> Callable: # type: ignore
-	""" Decorator to mark pause functions in plugins. """
-	return _wrap(func, 'pause')
+def pause(func: Optional[Callable] = None, timeout: Optional[float] = None) -> Callable: # type: ignore
+	""" Decorator to mark pause functions in plugins.
+
+		Args:
+			func: The function to decorate. 
+			timeout: Optional timeout value for the function. 
+		
+		Returns:
+			The decorated function.
+	"""
+	if func is not None:
+		# called as @pause without parentheses
+		return _wrap(func, 'pause')
+
+	# called as @pause(timeout=5.0), return a decorator
+	def decorator(f: Callable) -> Callable:
+		return _wrap(f, 'pause', timeout=timeout)
+	return decorator
 
 
-def unpause(func: Callable) -> Callable: # type: ignore
-	""" Decorator to mark unpause functions in plugins. """
-	return _wrap(func, 'unpause')
+def unpause(func: Optional[Callable] = None, timeout: Optional[float] = None) -> Callable: # type: ignore
+	""" Decorator to mark unpause functions in plugins.
+
+		Args:
+			func: The function to decorate. 
+			timeout: Optional timeout value for the function. 
+		
+		Returns:
+			The decorated function.
+	"""
+	if func is not None:
+		# called as @unpause without parentheses
+		return _wrap(func, 'unpause')
+
+	# called as @unpause(timeout=5.0), return a decorator
+	def decorator(f: Callable) -> Callable:
+		return _wrap(f, 'unpause', timeout=timeout)
+	return decorator
 
 
-def configure(func: Callable) -> Callable: # type: ignore
-	""" Decorator to mark configuration functions in plugins. """
-	return _wrap(func, 'configure')
+def configure(func: Optional[Callable] = None, timeout: Optional[float] = None) -> Callable: # type: ignore
+	""" Decorator to mark configuration functions in plugins.
+
+		Args:
+			func: The function to decorate. 
+			timeout: Optional timeout value for the function. 
+		
+		Returns:
+			The decorated function.
+	"""
+	if func is not None:
+		# called as @configure without parentheses
+		return _wrap(func, 'configure')
+
+	# called as @configure(timeout=5.0), return a decorator
+	def decorator(f: Callable) -> Callable:
+		return _wrap(f, 'configure', timeout=timeout)
+	return decorator
 
 
-def validate(func: Callable) -> Callable: # type: ignore
-	""" Decorator to mark validation functions in plugins. """
-	return _wrap(func, 'validate')
+def validate(func: Optional[Callable] = None, timeout: Optional[float] = None) -> Callable: # type: ignore
+	""" Decorator to mark validation functions in plugins.
+
+		Args:
+			func: The function to decorate. 
+			timeout: Optional timeout value for the function. 
+		
+		Returns:
+			The decorated function.
+	"""
+	if func is not None:
+		# called as @validate without parentheses
+		return _wrap(func, 'validate')
+
+	# called as @validate(timeout=5.0), return a decorator
+	def decorator(f: Callable) -> Callable:
+		return _wrap(f, 'validate', timeout=timeout)
+	return decorator
 
 
-def onResolved(func: Callable) -> Callable:
-	""" Decorator to mark a method as a callback to be called when the plugin or class becomes resolved. """
-	return _wrap(func, 'onResolved')
+def onResolved(func: Optional[Callable] = None, timeout: Optional[float] = None) -> Callable:
+	""" Decorator to mark a method as a callback to be called when the plugin or class becomes resolved.
+
+		Args:
+			func: The function to decorate. 
+			timeout: Optional timeout value for the function. 
+		
+		Returns:
+			The decorated function.
+	"""
+	if func is not None:
+		# called as @onResolved without parentheses
+		return _wrap(func, 'onResolved')
+
+	# called as @onResolved(timeout=5.0), return a decorator
+	def decorator(f: Callable) -> Callable:
+		return _wrap(f, 'onResolved', timeout=timeout)
+	return decorator
 
 
-def onUnresolved(func: Callable) -> Callable:
-	""" Decorator to mark a method as a callback to be called when the plugin or class becomes unresolved. """
-	return _wrap(func, 'onUnresolved')
+def onUnresolved(func: Optional[Callable] = None, timeout: Optional[float] = None) -> Callable:
+	""" Decorator to mark a method as a callback to be called when the plugin or class becomes unresolved.
+
+		Args:
+			func: The function to decorate. 
+			timeout: Optional timeout value for the function. 
+		
+		Returns:
+			The decorated function.
+	"""
+	if func is not None:
+		# called as @onUnresolved without parentheses
+		return _wrap(func, 'onUnresolved')
+
+	# called as @onUnresolved(timeout=5.0), return a decorator
+	def decorator(f: Callable) -> Callable:
+		return _wrap(f, 'onUnresolved', timeout=timeout)
+	return decorator
 
 
 def plugin(property: str|ClassVar = None,						 # type: ignore
@@ -1239,6 +1615,14 @@ class Service:
 	_pm_endpointMap: dict[str, str]
 	""" Mapping of endpoint names to method names """
 
+	_service_metadata_: dict[str, Any] = {}
+	""" A dictionary to store any metadata of the service that can be used by the plugins.
+		The metadata are not used by the service itself, but can be used to store any 
+		information that is relevant to the service.
+		They are passed in the result of the service endpoint calls, so that callers 
+		can use them to determine how to handle the endpoint calls.
+	"""
+
 	def __init_subclass__(cls, **kwargs: Any) -> None:
 		"""	Initialize the service sub class, creating the service endpoint map by checking
 			the methods marked by the @endpoint decorator. 
@@ -1272,15 +1656,18 @@ class Service:
 #	Decorators for Service Plugins
 #
 
-def endpoint(name: str) -> Callable:
+def endpoint(name: str, timeout: Optional[float] = None) -> Callable:
 	"""	Decorator to mark a method as an endpoint for a Service. 
 		The service name of the endpoint is given as an argument.
 	"""
 
 	def decorator(func: type) -> type:
 		if not hasattr(func, _tagEnpoints):
-			func._pm_endpoints = []		# type: ignore[attr-defined]
-		func._pm_endpoints.append(name)	# type: ignore[attr-defined]
+			setattr(func, _tagEnpoints, [])						# type: ignore[attr-defined]
+		if not hasattr(func, _tagTimeoutMap):
+			setattr(func, _tagTimeoutMap, {})			# type: ignore[attr-defined]
+		func._pm_endpoints.append(name)					# type: ignore[attr-defined]
+		func._pm_endpointTimeoutMap[name] = timeout		# type: ignore[attr-defined]
 		return func
 	
 	return decorator

@@ -9,63 +9,64 @@
 from __future__ import annotations
 
 from typing import Generator, Optional, Tuple, TextIO, Callable, TYPE_CHECKING
-import json, time, socket, platform, os, sys, datetime, threading, csv, io, inspect
+import json, time, socket, platform, os, sys, datetime, threading, csv, io, inspect, hashlib, shutil, pathlib
 from urllib.parse import urlparse
 
-from rich.text import Text
-from rich.table import Table
-from rich.panel import Panel
-from rich.style import Style
-from rich.pretty import Pretty
-from rich.tree import Tree
-from rich import box
-
 from ..etc.Constants import RuntimeConstants as RC, Constants as C
-from ..etc.Types import CSEStatus, JSON, ResourceTypes, LogLevel, CSEType, Operation, TreeMode, RequestOptionality
-from ..etc.DateUtils import fromISO8601Date, utcTime, utcDatetime, toISO8601Date, getResourceDate
+from ..etc.Types import CSEStatus, JSON, JSONLIST, ResourceTypes, resourceTypeDetails, AttributePolicy
+from ..etc.Types import LogLevel, CSEType, RequestOptionality, BasicType, BindingType
+from ..etc.DateUtils import fromISO8601Date, utcTime, utcDatetime, getResourceDate
 from ..etc.IDUtils import isAbsolute, getSPFromID
 from ..etc.ResponseStatusCodes import ResponseException
-from ..helpers.TextTools import simpleMatch
-from ..helpers.OrderedSet import OrderedSet
+from ..helpers.TextTools import truncateMiddle
+from ..helpers.DiskTools import diskUsage
 from ..helpers.NetworkTools import getIPAddress
 from ..helpers.BackgroundWorker import BackgroundWorkerPool
 from ..resources.CSEBase import getCSE
 
 from ..runtime.Configuration import Configuration
 from ..runtime.Logging import Logging as L
-from ..runtime.PluginSupport import pluginManager, requires, serviceClasses
+from ..runtime.PluginSupport import pluginManager, requires, serviceClasses, Interceptor, eventManager, EventData
+from ..runtime.InterceptorManager import Interceptor, interceptorManager, interceptorPluginMapping
 from ..helpers.Singleton import Singleton
 
 if TYPE_CHECKING:
 	from ..resources.Resource import Resource
+	from ..runtime.CredentialsManager import CredentialsManager
 	from ..runtime.Storage import Storage
 	from ..services.Dispatcher import Dispatcher
 	from ..services.RequestManager import RequestManager
+	from ..services.SecurityManager import SecurityManager
 	from ..services.Validator import Validator
 
-
-# Used in many "rich" functions
-_markupText = Text.from_markup
-
+@requires(credentialsManager='acmecse.runtime.CredentialsManager')
 @requires(storage='acmecse.runtime.Storage')
 @requires(dispatcher='acmecse.services.Dispatcher')
 @requires(requestManager='acmecse.services.RequestManager')
+@requires(securityManager='acmecse.services.SecurityManager')
 @requires(validator='acmecse.services.Validator')
 @requires(cseForceShutdown='acmecse.runtime.CSE.forceShutdown')
 @requires(cseReset='acmecse.runtime.CSE.resetCSE')
 class ManagementSupport(metaclass=Singleton):
 	"""	Management support class. Provides functions for accessing and managing CSE internal functions.
-		Also provides functions for retrieving and formatting CSE status, statistics, and runtime information.
+		Also provides functions for retrieving CSE status, statistics, and runtime information.
+		The rich presentation of this information is done in `RichViews`.
 	"""
 
-	storage: Storage = None
-	"""	Injected Storage instance. """
+	credentialsManager: CredentialsManager = None
+	""" Injected CredentialsManager instance. """
 
 	dispatcher: Dispatcher = None
 	""" Injected Dispatcher instance. """
 
 	requestManager: RequestManager = None
 	""" Injected RequestManager instance. """
+
+	securityManager: SecurityManager = None
+	""" Injected SecurityManager instance. """
+
+	storage: Storage = None
+	"""	Injected Storage instance. """
 
 	validator: Validator = None
 	""" Injected Validator instance. """
@@ -222,150 +223,6 @@ class ManagementSupport(metaclass=Singleton):
 		return status
 
 
-	def getRegistrationsRich(self,
-							style: Optional[Style] = Style(), 
-							textStyle: Optional[Style] = None) -> Table:
-		"""	Create and return an overview about the registrar, registrees, and
-			descendant CSE's.
-
-			Args:
-				style: Style for the general output.
-				textStyle: Style for the text.
-
-			Return:
-				Rich formatted string.
-		"""
-
-		# Assign the text style if not None.
-		if textStyle is None:
-			textStyle = style
-
-		def _addCSERow(table: Table, 
-						style: Style, 
-						cse: Resource, 
-						registrarCSE: Resource, 
-						registrees: list[str]) -> None:
-			table.add_row(cse.csi, 
-							CSEType(cse.cst.value if isinstance(cse.cst, CSEType) else cse.cst).name, 
-							cse.ri, 
-							'' if not cse.srv else ', '.join(cse.srv),
-							str(cse.rr) if cse.rr is not None else '', 
-							'' if cse.poa is None else ', '.join(cse.poa),
-							'' if not registrarCSE else registrarCSE.csi,
-							'' if not registrees else ', '.join(registrees),
-							style = style)
-
-		cse = getCSE()
-
-		tableCSE = Table(row_styles=[ '', L.tableRowStyle], box=None, expand=True)
-		tableCSE.add_column(_markupText('[u]CSE-ID[/u]\n', style=textStyle), no_wrap=True)
-		tableCSE.add_column(_markupText('[u]Type[/u]\n', style=textStyle), no_wrap=True)
-		tableCSE.add_column(_markupText('[u]Resource ID[/u]\n', style=textStyle), width=12, no_wrap=True)
-		tableCSE.add_column(_markupText('[u]Release[/u]\n', style=textStyle), no_wrap=False)
-		tableCSE.add_column(_markupText('[u]Reachable[/u]\n', style=textStyle), no_wrap=True)
-		tableCSE.add_column(_markupText('[u]POA[/u]\n', style=textStyle), no_wrap=False)
-		tableCSE.add_column(_markupText('[u]Registrar[/u]\n', style=textStyle), no_wrap=True)
-		tableCSE.add_column(_markupText('[u]Registrees[/u]\n', style=textStyle), no_wrap=False)
-
-		# one row for the CSE itself
-		if pluginManager.remoteCSEManager is not None:
-			_addCSERow(tableCSE, 
-						Style.combine((Style(italic=True, bold=True), textStyle)), 
-						cse, 
-						pluginManager.remoteCSEManager.registrarConfig._registrarCSEBaseResource if pluginManager.remoteCSEManager.registrarConfig else None, 
-						pluginManager.remoteCSEManager.descendantCSR.keys()) #type:ignore[arg-type]
-		else:
-			_addCSERow(tableCSE, 
-				Style.combine((Style(italic=True, bold=True), textStyle)), 
-				cse, 
-				None, 
-				[]) #type:ignore[arg-type]
-
-
-		spCsr:list[Resource] = []
-		if pluginManager.remoteCSEManager is not None:
-			for csr in self.dispatcher.retrieveResourcesByType(ResourceTypes.CSR):
-				if isAbsolute(csr.csi) and getSPFromID(csr.csi) != RC.cseSPIDSlashLess:	# store the CSR for other SP for later
-					spCsr.append(csr)
-					continue
-				if pluginManager.remoteCSEManager.registrarConfig and \
-					pluginManager.remoteCSEManager.registrarConfig._registrarCSEBaseResource and \
-					csr.csi == pluginManager.remoteCSEManager.registrarConfig._registrarCSEBaseResource.csi:
-
-					_addCSERow(tableCSE, textStyle, csr, None, [cse.csi] + csr.dcse)
-				else:
-					_addCSERow(tableCSE, textStyle, csr, cse, csr.dcse)
-
-		panelCSE = Panel(tableCSE, 
-							box=box.ROUNDED, 
-							title=_markupText('[b]CSE – Common Services Entities[/b]'), 
-							title_align='left', 
-							padding = (1, 0, 0, 0),
-							expand=True,
-							style=style)
-
-		if spCsr:
-
-			tableSPCSE = Table(row_styles=[ '', L.tableRowStyle], box=None, expand=True)
-			tableSPCSE.add_column(_markupText('[u]SP-ID[/u]\n', style=textStyle), no_wrap=True)
-			tableSPCSE.add_column(_markupText('[u]CSE-ID[/u]\n', style=textStyle), no_wrap=True)
-			tableSPCSE.add_column(_markupText('[u]Resource ID[/u]\n', style=textStyle), no_wrap=True)
-			tableSPCSE.add_column(_markupText('[u]Release[/u]\n', style=textStyle), no_wrap=False)
-			tableSPCSE.add_column(_markupText('[u]POA[/u]\n', style=textStyle), no_wrap=False)
-
-			for csr in spCsr:
-				tableSPCSE.add_row(f'//{getSPFromID(csr.csi)}',
-								csr.csi,
-								csr.ri, 
-								'' if not csr.srv else ', '.join(csr.srv),
-								'' if csr.poa is None else ', '.join(csr.poa),
-								style=textStyle)
-			
-			panelSPCSE = Panel(tableSPCSE, 
-							box=box.ROUNDED, 
-							title=_markupText("[b]SP CSE – Services Providers via Mcc'[/b]"), 
-							title_align='left', 
-							padding=(1, 0, 0, 0),
-							expand=True,
-							style=style)
-		
-
-		tableAE = Table(row_styles=[ '', L.tableRowStyle], box=None, expand=True)
-		tableAE.add_column(_markupText('[u]AE-ID[/u]\n', style=textStyle), width=10, no_wrap=True)
-		tableAE.add_column(_markupText('[u]Name[/u]\n', style=textStyle), width=10, no_wrap=True)
-		tableAE.add_column(_markupText('[u]Resource ID[/u]\n', style=textStyle), width=10, no_wrap=True)
-		tableAE.add_column(_markupText('[u]APP-ID[/u]\n', style=textStyle), width=10, no_wrap=True)
-		tableAE.add_column(_markupText('[u]Reachable[/u]\n', style=textStyle), width=5, no_wrap=True)
-		tableAE.add_column(_markupText('[u]POA[/u]\n', style=textStyle), width=15, no_wrap=False)
-
-		for ae in self.dispatcher.retrieveResourcesByType(ResourceTypes.AE):
-			tableAE.add_row(ae.aei, 
-							ae.rn, 
-							ae.ri, 
-							ae.api, 
-							str(ae.rr), 
-							'' if ae.poa is None else ', '.join(ae.poa),
-							style=textStyle)
-
-		panelAE = Panel(tableAE, 
-						box=box.ROUNDED, 
-						title=_markupText('[b]AE – Application Entities[/b]'), 
-						title_align='left', 
-						padding=(1, 0, 0, 0),
-						expand=True,
-						style=style)
-
-		result = Table.grid(expand=True)
-		result.add_column()
-		result.add_row(panelCSE)
-		if spCsr:
-			result.add_row(panelSPCSE)
-		result.add_row(panelAE)
-
-		return result
-
-
-
 	#########################################################################
 	#
 	#	Requests related functions
@@ -420,94 +277,210 @@ class ManagementSupport(metaclass=Singleton):
 				return 'Invalid parameter. Use "enable", "disable", "status".'
 
 
-	def getRequestsRich(self, id: Optional[str] = None) -> Tuple[Table, str]:
-		"""	Generate a Rich table with all requests and a PlantUML sequence diagram.
+	#########################################################################
+	#
+	#	Policies related functions
+	#	
+
+	def _handleAttributePolicy(self, rt: ResourceTypes|str|None, policy: AttributePolicy) -> JSON:
+		"""	Handle an attribute policy and return a JSON representation of it.
 
 			Args:
-				id: If set, then only the requests for this resource ID are returned.
-			
-			Return:
-				A tuple with a Rich Table object and a PlantUML sequence diagram string.
+
+				policy: The attribute policy to handle.
+
+			Returns:
+				A JSON representation of the attribute policy.
 		"""
+		if isinstance(rt, ResourceTypes):
+			_rtname = rt.typeShortname()
+			if _rtname is None:
+				_rtname = rt.name
+		else:
+			_rtname = str(rt)
 
-		table = Table(row_styles=[ '', L.tableRowStyle],  expand=True)
-		table.add_column(_markupText('[u]Timestamp[/u]\n'), no_wrap=True)
-		table.add_column(_markupText('[u]Originator[/u]\n'), no_wrap=True)
-		table.add_column(_markupText('[u]Operation[/u]\n'), no_wrap=True)
-		if not id:
-			table.add_column(_markupText('[u]Resource ID[/u]\n'), no_wrap=True)
-		table.add_column(_markupText('[u]Request[/u]\n'))
-		table.add_column(_markupText('[u]Response[/u]\n'))
-
-		uml = """\
-@startuml
-hide footbox
-!theme plain
-skinparam backgroundcolor transparent
-skinparam BoxPadding 60
-
-"""
-
-		participants = OrderedSet()
-		targets = OrderedSet()
-		seqs = ''
-		origPrefix = '<originator>\\n'
-
-		for r in self.storage.getRequests(id, sortedByOt=True):
-			req = r['req']
-			op = req['op']
-			to = None
-
-			ri = r.get('ri', '(unknown)')
-			to = req.get('to', '(unknown)')
-			if op == Operation.NOTIFY:
-				if '/' in ri:	
-					ri = ri.rsplit('/', 1)[-1]
-				ri = f'"{origPrefix}{ri}"'
-			else:
-				ri = f'"{ri}"'
-
-			org = r['org']
-			if org == RC.cseCsi or org == f'{RC.cseSPid}/{RC.cseCsi}':
-				participants.add(orig := f'"{org[1:]}"')	# CSI without the leading /
-			else:
-				participants.add(orig := f'"{origPrefix}{org}"')
+		# Leave out the memberOf field if the resource type is None
+		_p: JSON
+		if rt is None:
+			_p = {	'longName': policy.lname }
+		else:
+			_p = {	'memberOf': _rtname,
+					'longName': policy.lname,
+					}
 			
+		match policy.type:
+			case BasicType.list | BasicType.listNE:
+				match policy.ltype:
+					case BasicType.complex:
+						_p['type'] = f'list of {policy.lTypeName if policy.lTypeName else "N/A"}'
+					case BasicType.enum:
+						_p['type'] = f'list of enum of {policy.etype if policy.etype else "N/A"}'
+					case _:
+						_p['type'] = f'list of {policy.ltype.name if policy.ltype else "N/A"}'
+				if policy.lSize is not None:
+					_p['listSize'] = policy.lSize
+			case BasicType.enum:
+				_p['type'] = f'enum of {policy.etype if policy.etype else "N/A"}'
+				_p['enumValues'] = policy.evalues if policy.evalues else None
+			case BasicType.complex:
+				_p['type'] = policy.typeName if policy.typeName else None
+			case _:
+				_p['type'] = policy.type.name
 
-			ty = req.get('ty') if op == 1 else None
+		_p.update({
+				'cardinality': policy.cardinality.name,
+				'optionalCreate': policy.optionalCreate.name,
+				'optionalUpdate': policy.optionalUpdate.name,
+				'optionalDiscovery': policy.optionalDiscovery.name,
+				'announcement': policy.announcement.name,
+				})
+		if policy.releases is not None:
+			_p['releases'] = policy.releases
+		return _p
 
-			if id:
-				table.add_row(toISO8601Date(r['ts']), 
-							org,
-							Operation(op).name, 
-							Pretty(req, indent_size=2),
-							Pretty(r['rsp'], indent_size=2))
-			else:
-				table.add_row(toISO8601Date(r['ts']), 
-							org,
-							Operation(op).name, 
-							ri,
-							Pretty(req, indent_size=2),
-							Pretty(r['rsp'], indent_size=2))
 
-			if ri not in participants:
-				targets.add(ri)
+	def getAttributePolicies(self, filter: Optional[str] = None) -> str:
+		"""Get the current attribute type policies of the CSE.
+
+			Args:
+				filter: An optional filter for the management command.
+
+			Returns:
+				The attribute type policies of the CSE in JSON format.
+		"""
+		result: JSON = {}
+		_attributePolicies = self.validator.getAllAttributePolicies()
+		_attrRTMap: JSON = {}
+		_filter = filter.casefold() if filter else None
+
+		# First we create a map of attribute names to their policies, grouped by resource type.
+		for rt, attr in sorted(_attributePolicies.keys(), key=lambda x: x[1]):
+			if attr not in _attrRTMap:
+				_attrRTMap[attr] = []
+			_attrRTMap[attr].append((rt, self.validator.getAttributePolicy(rt, attr)))
+
+		# Itterate over the attribute names and their policies, and create a JSON object for each attribute.
+		for attr, policies in _attrRTMap.items():
+			_a: JSONLIST = []
+
+			# Check for filter. If present, then attributes matching the filter are included,
+			# and all others are skipped.
+
+			for rt, policy in policies:
+
+				if	_filter and \
+					_filter not in attr.casefold() and \
+					policy.lname and _filter not in policy.lname.casefold():
+					continue
+
+				_a.append(self._handleAttributePolicy(rt, policy))
+
+			# Add only if there are policies for this attribute, otherwise skip it.
+			if _a:
+				result[attr] = _a
 			
-			tyn = ResourceTypes(ty).name if ResourceTypes.has(ty) else f'UNKNOWN_TYPE_{ty}'
-			rsc = r['rsp']['rsc']
-			color = 'green' if rsc < 3000 else 'red'
-			seqs += f'{orig} -> {ri}: <b>{Operation(op).name} {"<" + tyn + ">" if ty else ""}</b>\\n<i>{to}</i>\n'
-			seqs += f'{orig} <-[#{color}] {ri}: RSC: {rsc} \n'
-		
+		return json.dumps(result, indent=4)
 
-		uml += '\n'.join([f'participant {p}' for p in participants]) + '\n'
-		uml += f'box "CSE {RC.cseCsi}" #f8f8f8\n'
-		uml += '\n'.join([f'participant {p}' for p in targets]) + '\n'
-		uml += 'end box\n'
-		uml += seqs
-		uml += '@enduml\n'
 
-		return (table, uml)
+	def getFlexContainerPolicies(self, filter: Optional[str] = None) -> str:
+		"""Get the current flexcontainer type policies of the CSE.
+
+			Args:
+				filter: An optional filter for the management command.
+
+			Returns:
+				The flexcontainer type policies of the CSE in JSON format.
+		"""
+		result: JSON = {}
+		_fcntPolicies = self.validator.getAllFlexContainerSpecializations()
+		_filter = filter.casefold() if filter else None
+
+		for n in sorted(_fcntPolicies.keys()):
+			_policy = _fcntPolicies[n]
+
+			# Check for filter. If present, then resources matching the filter are included,
+			# and all others are skipped.
+			if	_filter and \
+				_filter not in n.casefold() and \
+				_filter not in _policy[0].casefold() and \
+				_filter not in _policy[1].casefold():
+					continue
+
+			_f = {	'type': n,
+					'longName': _policy[1],
+					'containerDefinition': _policy[0],
+					'attributes': { k: self._handleAttributePolicy(None, a) 
+									for k, a in self.validator.getFlexContainerAttributesFor(n).items()
+					},
+					'childSpecializations': _policy[2]
+			}
+			
+			result[n] = _f
+		return json.dumps(result, indent=4)
+
+
+	def getResourceTypePolicies(self, filter: Optional[str] = None) -> str:
+		"""Get the current resource type policies of the CSE.
+
+			Args:
+				filter: An optional filter for the management command.
+
+			Returns:
+				The resource type policies of the CSE in JSON format.
+		"""
+		result: JSON = {}
+		_types = sorted(resourceTypeDetails.keys())
+		_filter = filter.casefold() if filter else None
+
+		for t in _types:
+			details = resourceTypeDetails[t]
+			# inlcude only normal resource types, not internal ones
+			if int(t) < 1 or int(t) >= 20001: # or details.isSpecializationBaseResource:
+				continue
+
+			# Check for filter. If present, then resources matching the filter are included,
+			# and all others are skipped.
+			if	_filter and \
+				details.typeName and _filter not in details.typeName.casefold() and \
+				details.fullName and _filter not in details.fullName.casefold() and \
+				_filter != str(details.type):
+				continue
+
+			_t: JSON = {
+				'name': details.typeName,
+				'resourceType': details.type,
+				'fullName': details.fullName,
+			}
+			if details.announcedType is not None:
+				_t['announcedType'] =  f'{resourceTypeDetails[details.announcedType].typeName} ({details.announcedType if not details.isMgmtSpecialization else "10013"})'
+
+			_t.update({	'isAnnouncedResource': details.isAnnouncedResource,
+				'isSpecializationBaseResource': details.isSpecializationBaseResource,
+				'isMgmtSpecialization': details.isMgmtSpecialization,
+			})
+			if details.isMgmtSpecialization:
+				_t['mgmtType'] = details.mgmtType
+
+			_t.update({
+				'isInstanceResource': details.isInstanceResource,
+				'isContainer': details.isContainer,
+				'isRequestCreatable': details.isRequestCreatable,
+				'isRequestUpdatable': details.isRequestUpdatable,
+				'isRequestDeletable': details.isRequestDeletable,
+				'isNotifiable': details.isNotifiable,
+				'inheritACP': details.inheritACP,
+				'attributes': [ { 'shortName': attr, 
+								  'longName': self.validator.getAttributePoliciesByName(attr)[0].lname } 
+				   				for attr in details.attributes ]
+								if details.attributes else [],
+				'childResourceTypes': [ { 'resourceType': crt if crt > 0 else f'N/A', 
+							 			   'name': resourceTypeDetails[crt].fullName }
+										 for crt in sorted(details.childResourceTypes) ] 
+										 if details.childResourceTypes else [],
+			})
+
+			result[details.typeName] = _t
+		return json.dumps(result, indent=4)
 
 
 	#########################################################################
@@ -552,6 +525,8 @@ skinparam BoxPadding 60
 					'CSE-RN': RC.cseRn,
 					'SP-ID': csebase.spid if csebase and csebase.spid else RC.cseSPid,
 					'IN-CSE-ID': csebase.ici if csebase and csebase.ici else '',
+					'M2M-Ext-ID': csebase.mei if csebase and csebase.mei else '',
+					'Trigger-Recipient-ID': csebase.tri if csebase and csebase.tri else '',
 				},
 				'network': {
 					'hostname': socket.gethostname(),
@@ -570,6 +545,7 @@ skinparam BoxPadding 60
 				'CNT': (_cCNT := self.dispatcher.countResources(ResourceTypes.CNT)),
 				'CRS': (_cCRS := self.dispatcher.countResources(ResourceTypes.CRS)),
 				'CSR': (_cCSR := self.dispatcher.countResources(ResourceTypes.CSR)),
+				'DAC': (_cDAC := self.dispatcher.countResources(ResourceTypes.DAC)),
 				'DEPR': (_cDEPR := self.dispatcher.countResources(ResourceTypes.DEPR)),
 				'FCNT': (_cFCNT := self.dispatcher.countResources(ResourceTypes.FCNT)),
 				'FCI': (_cFCI := self.dispatcher.countResources(ResourceTypes.FCI)),
@@ -585,17 +561,18 @@ skinparam BoxPadding 60
 				'SCH': (_cSCH := self.dispatcher.countResources(ResourceTypes.SCH)),
 				'SMD': (_cSMD := self.dispatcher.countResources(ResourceTypes.SMD)),
 				'SUB': (_cSUB := self.dispatcher.countResources(ResourceTypes.SUB)),
+				'TGR': (_cTGR := self.dispatcher.countResources(ResourceTypes.TGR)),
 				'TS': (_cTS := self.dispatcher.countResources(ResourceTypes.TS)),
 				'TSB': (_cTSB := self.dispatcher.countResources(ResourceTypes.TSB)),
 				'TSI': (_cTSI := self.dispatcher.countResources(ResourceTypes.TSI)),
-				'total': _cAE + _cACP + _cACTR + _cALST + _cCB + _cCIN + _cCNT + _cCRS + _cCSR + _cDEPR + _cFCNT + _cFCI + _cGRP + _cLCP + _cMGMTOBJ + _cNOD + _cNTP + _cNTPR + _cPCH + _cPDR + _cREQ + _cSCH + _cSMD + _cSUB + _cTS + _cTSB + _cTSI
+				'total': _cAE + _cACP + _cACTR + _cALST + _cCB + _cCIN + _cCNT + _cCRS + _cCSR + _cDEPR + _cFCNT + _cFCI + _cGRP + _cLCP + _cMGMTOBJ + _cNOD + _cNTP + _cNTPR + _cPCH + _cPDR + _cREQ + _cSCH + _cSMD + _cSUB + _cTGR + _cTS + _cTSB + _cTSI
 			})
 
 			status['runtime'] = {
 				'version': C.version,
-				'startTime': str(datetime.datetime.fromtimestamp(int(RC.startupTime), tz=None)),
+				'startTime': str(datetime.datetime.fromtimestamp(int(RC.startupTime), tz=None)) if RC.startupTime else None,	# Not set before the CSE is running
 				'currentTime': str(utcDatetime()).split('.')[0],
-				'uptime': str(datetime.timedelta(seconds=int(utcTime() - int(RC.startupTime)))),
+				'uptime': str(datetime.timedelta(seconds=int(utcTime() - int(RC.startupTime)))) if RC.startupTime else None,
 				'localTime': str(datetime.datetime.now()).split('.')[0],
 				'platform': platform.platform(terse=True) + ' (' + platform.machine() + ')',
 				'pythonVersion': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}',
@@ -646,6 +623,9 @@ skinparam BoxPadding 60
 						'schema': Configuration.database_postgresql_schema,
 					}
 
+			# Add the free space of the volumes that hold the CSE's directories
+			status['runtime']['storage'] = self.getStorageUsage()
+
 			return status
 
 		except AttributeError as e:
@@ -653,347 +633,70 @@ skinparam BoxPadding 60
 			return None
 
 
-	# TODO events transit requests
-	# TODO notifications
-	def getStatusRich(self,
-				   	  style: Optional[Style] = Style(), 
-					  withProgress: Optional[bool] = True,
-					  textStyle: Optional[Style] = None) -> Table:
-		"""	Generate an overview about various resources, event counts, and more.
+	def getStorageUsage(self) -> list[JSON]:
+		"""	Get the disk usage of the volumes that hold the CSE's directories: the database, the database backups,
+			the log files, and the runtime directory (which holds the configuration file, the configuration backups,
+			and temporary files such as exports).
 
-			Args:
-				style: Rich style.
-				withProgress: Display with progress indicator.
-				textStyle: Rich text style. If this is not set then the style is used for the text as well.
-			
+			Only the directories that the current configuration uses are included: the database directory only
+			for TinyDB, the backup directory only for TinyDB and if backups are enabled, and the log directory
+			only if file logging is enabled. The runtime directory is always included.
+
+			Directories on the same volume are combined into one entry, so that each volume is listed and measured
+			only once. A directory that does not exist (yet) is measured at its nearest existing parent directory.
+
 			Return:
-				Rich Table object.
+				A list of volume entries, one per volume. Each entry contains *mountPoint*, the mount point of the
+				volume (e.g. */* on Linux and macOS, or the drive root on Windows), *directories*, a dictionary that maps
+				the directory names (*database*, *backup*, *log*, *runtime*) to their absolute paths, and the sizes *total*,
+				*used* and *free* in bytes, and *percentFree*. If the usage of a volume cannot be determined then the
+				entry contains an *error* field with the reason instead of the mount point and the sizes. The list is empty if
+				no directory is used.
 		"""
+		directories:dict[str, str] = {}
+		if Configuration.database_type == 'tinydb':
+			directories['database'] = Configuration.database_tinydb_path
+			if Configuration.database_backupCount > 0:
+				directories['backup'] = Configuration.database_backupPath
+		if Configuration.logging_enableFileLogging:
+			directories['log'] = Configuration.logging_path
+		if Configuration.baseDirectory:
+			directories['runtime'] = str(Configuration.baseDirectory)
 
-		if (status := self.getCSEStatusAsDict()) is None:
-			L.console('Statistics not available', isError=True)
-			return Table()
+		volumes:dict[int|str, JSON] = {}
+		for name, path in directories.items():
+			if not path:
+				continue
+			directory = pathlib.Path(path).absolute()
 
-		def _stats() -> Table:
-			#
-			#	Right columns
-			#
+			# Find the nearest existing directory. The root directory always exists.
+			existing = directory
+			while not existing.exists() and existing != existing.parent:
+				existing = existing.parent
 
-			#
-			#	Misc
-			#
-
-			# Calculate some values upfront
 			try:
-				_ipAddress = status['network']['ipaddress']
-			except Exception as e:
-				_ipAddress = 'N/A'
+				key:int|str = existing.stat().st_dev	# The device ID identifies the volume
+				if key not in volumes:
+					usage = diskUsage(existing)
+					volumes[key] = {
+						'mountPoint': usage.mountPoint,
+						'directories': {},
+						'total': usage.total,
+						'used': usage.used,
+						'free': usage.free,
+						'percentFree': round(usage.free / usage.total * 100, 1) if usage.total else 0.0,
+					}
+			except OSError as e:
+				# Only debug, because this may be called periodically. The error is returned in the entry.
+				L.isDebug and L.logDebug(f'Cannot determine the disk usage of: {directory}: {e}')
+				key = str(directory)
+				volumes[key] = {
+					'directories': {},
+					'error': str(e),
+				}
+			volumes[key]['directories'][name] = str(directory)
 
-			_poas = status['network']['POA']
-			_poa = _poas[0] if _poas[0] else 'N/A'
-			if len(_poas) > 1:
-				_poa += '\n' + '\n'.join([f'                    {poa}' for poa in _poas[1: ]])
-			
-			_load = 'N/A | N/A | N/A'
-			if len((_loadValues := status['runtime']['load'])) == 3:
-				_load = f'{_loadValues[0]:.2f} | {_loadValues[1]:.2f} | {_loadValues[2]:.2f}'
-
-			miscLeft  = Text(style = textStyle) + \
-f'''
-CSE-ID | CSE-Name : {status['cse']['CSE-ID']}  |  {status['cse']['CSE-RN']}
-Type              : {status['cse']['Type']}
-SP-ID             : {status['cse']['SP-ID']}
-IN-CSE-ID         : {status['cse']['IN-CSE-ID']}
-Hostname          : {status['network']['hostname']}
-IP-Address        : {_ipAddress}
-PoA               : {_poa}
-
-CWD               : {status['runtime']['cwd']}
-Runtime Directory : {status['runtime']['baseDirectory']}
-Config Source     : {status['runtime']['configFile']}
-
-StartTime         : {status['runtime']['startTime']} (UTC)
-Uptime            : {status['runtime']['uptime']}
-
-Load              : {_load}
-
-Platform          : {status['runtime']['platform']}
-Python Version    : {status['runtime']['pythonVersion']}
-ACME CSE Version  : {status['runtime']['version']}'''
-
-			miscHeight = len(miscLeft.split('\n', allow_blank=True))
-			panelMiscLeft = Panel(miscLeft, 
-									box=box.ROUNDED, 
-									title=_markupText('[b]Misc[/b]'), 
-									title_align='left', 
-									padding=(1, 1, 0, 1),
-									expand=True,
-									style=style)
-
-			#
-			#	Request stats
-			#
-			if Configuration.cse_statistics_enable:
-				_st = status['operations']
-				resourceOps = _markupText('[u]Operations[/u]', style=textStyle) + \
-f'''
-				
-Created  : {_st["created"]}
-Retrieved: {_st["retrieved"]}
-Updated  : {_st["updated"]}
-Deleted  : {_st["deleted"]}
-Notified : {_st["notified"]}
-Expired  : {_st["expired"]}
-
-''' 
-				resourceOps += _markupText(f'[dim]Includes virtual\nresources[/dim]')
-				opsHeight = len(resourceOps.split('\n', allow_blank=True))
-
-				# Construct the protocol stats columns for all the protocols and request types
-				protColumns = []
-				for _prot, _title in [('coap', 'CoAP'), ('http', 'HTTP'), ('mqtt', 'MQTT'), ('ws', 'WS')]:
-					for _type, _h in [('received', 'R'), ('sent', 'S')]:
-						_st = status['requests'][_prot][_type]
-						protColumns.append(_markupText(f'[u]{_title}:{_h}[/u]\n', style=textStyle) + \
-f'''
-C: {_st["create"]}
-R: {_st["retrieve"]}
-U: {_st["update"]}
-D: {_st["delete"]}
-N: {_st["notify"]}
-''')
-
-
-				#
-				#	Logs
-				#
-
-				miscLogs  = Text(style=textStyle) + \
-f'''
-LogLevel : {status["logging"]["level"]}
-Errors   : {status["logging"]["errors"]}
-Warnings : {status["logging"]["warnings"]}\
-'''
-
-			else:
-				# Statistics are disabled
-				resourceOps  = _markupText('[dim]Statistics are disabled[/dim]\n', style=textStyle)
-				protColumns = [ _markupText('', style=textStyle) for _ in range(8)]
-				miscLogs = _markupText('\n[dim]Statistics are disabled[/dim]\n\n\n', style=textStyle)
-				opsHeight = 2
-
-
-			#
-			#	Database
-			#
-
-			_dbType = status["runtime"]["database"]["type"]
-			miscDB = Text(style=textStyle)
-			match _dbType:
-				case 'postgresql':
-					_db = status["runtime"]["database"]["postgresql"]
-					miscDB += \
-f'''
-Type     : {_dbType}
-Host     : {_db["host"]}
-Role     : {_db["role"]}
-Database : {_db["database"]}
-Schema   : {_db["schema"]}'''
-				
-				case 'tinydb':
-					_db = status["runtime"]["database"]["tinydb"]						
-					miscDB += \
-f'''
-Type     : {_dbType}
-Path     : {_db["path"]}
-
-
-'''
-					
-				case 'memory':
-					miscDB += \
-f'''
-Type     : {_dbType}
-
-
-
-'''				
-			dbHeight = 6
-
-
-			#
-			#	Construct the panels for the right column
-			#
-			panelMiscLogs = Panel(miscLogs, 
-									box=box.ROUNDED, 
-									title=_markupText('[b]Logs[/b]'), 
-									title_align='left', 
-									padding=(0, 1, 0, 1),
-									expand=True,
-									style=style)
-			logsHeight = 4
-
-			tableWorkers = Table(expand=True, row_styles=[ '', L.tableRowStyle], box=None, padding=(0, 0, 0, 1))
-			tableWorkers.add_column(_markupText('[u]Name[/u]\n', style=textStyle), no_wrap=True)
-			tableWorkers.add_column(_markupText('[u]Type[/u]\n', style=textStyle), no_wrap=True)
-			tableWorkers.add_column(_markupText('[u]Intvl (s)[/u]\n', style=textStyle), no_wrap=True, justify='right')
-			tableWorkers.add_column(_markupText('[u]#Runs[/u]\n', style=textStyle), no_wrap=True, justify='right')
-			for w in status['runtime']['workers']:
-				tableWorkers.add_row(w['name'], 
-										w['type'], 
-										str(w['interval']) if w['interval'] is not None else '', 
-										str(w['runs']) if w['runs'] is not None else '', 
-										style = textStyle)
-
-			# for w in sorted(BackgroundWorkerPool.backgroundWorkers.values(), key = lambda w: w.name.lower()):
-			# 	a = 'Actor' if w.maxCount == 1 else 'Worker'
-			# 	tableWorkers.add_row(w.name, a, str(float(w.interval)) if w.interval > 0.0 else '', str(w.numberOfRuns) if w.interval > 0.0 else '', style = textStyle)
-			
-			panelWorkers = Panel(tableWorkers, 
-									box=box.ROUNDED, 
-									title=_markupText('[b]Workers[/b]'), 
-									title_align='left', 
-									padding=(1, 1, 0, 1),
-									expand=True,
-									style=style)
-			workersHeight = len(tableWorkers.rows) + 3	# table rows + header
-
-			tableThreads = Text(style=textStyle) + \
-f'''
-Running  : {status['runtime']["threads"]["running"]}
-Paused   : {status['runtime']["threads"]["paused"]}
-Native   : {status['runtime']["threads"]["native"]}'''
-				
-			panelThreads = Panel(tableThreads, 
-							box=box.ROUNDED, 
-							title=_markupText('[b]Threads[/b]'), 
-							title_align='left', 
-							padding=(0, 1, workersHeight-4, 1),
-							expand=True,
-							style=style)
-			threadsHeight = workersHeight
-
-			# Last Panel that needs to be adapted in height 
-			panelMiscDB = Panel(miscDB, 
-								box=box.ROUNDED, 
-								title=_markupText('[b]Database[/b]'), 
-								title_align='left', 
-								padding=(0, 1, miscHeight - (logsHeight + dbHeight + 1), 1),	# adapt height accoring to misc panel height
-								expand=True,
-								style=style)
-
-			#
-			#	Construct the requests panel with all the protocol stats
-			#
-			requestsGrid = Table.grid(expand=True)
-			requestsGrid.add_column(ratio=28)
-			requestsGrid.add_column(ratio=12)
-			requestsGrid.add_column(ratio=12)
-			requestsGrid.add_column(ratio=12)
-			requestsGrid.add_column(ratio=12)
-			requestsGrid.add_column(ratio=12)
-			requestsGrid.add_column(ratio=12)
-			requestsGrid.add_column(ratio=12)
-			requestsGrid.add_column(ratio=12)
-			requestsGrid.add_row(resourceOps, *protColumns)
-
-			panelRequests = Panel(requestsGrid, 
-									box=box.ROUNDED, 
-									title=_markupText('[b]Requests[/b]'), 
-									title_align='left', 
-									padding=(1, 0, 0, 1),
-									expand=True,
-									style=style)
-
-			panelMiscRight = Table.grid(expand=True,)
-			panelMiscRight.add_column()
-			panelMiscRight.add_row(panelMiscLogs)
-			panelMiscRight.add_row(panelMiscDB)
-
-			infoGrid = Table.grid(expand=True, padding=(0, 1, 0, 0))
-			infoGrid.add_column(ratio=70, no_wrap=True)
-			infoGrid.add_column(ratio=30)
-			infoGrid.add_row(panelMiscLeft, panelMiscRight)
-
-			workerGrid = Table.grid(expand=True, padding=(0, 1, 0, 0))
-			workerGrid.add_column(ratio=70)
-			workerGrid.add_column(ratio=30)
-			workerGrid.add_row(panelWorkers, panelThreads)
-
-			rightGrid = Table.grid(expand=True)
-			rightGrid.add_column()
-			rightGrid.add_row(panelRequests)
-			rightGrid.add_row(workerGrid)
-			rightGrid.add_row(infoGrid)
-
-			#
-			#	Left column
-			#
-
-			_cts = status["resources"]
-			resourceTypes = Text(style=textStyle) + \
-f'''
-AE      : {_cts['AE']}
-ACP     : {_cts['ACP']}
-ACTR    : {_cts['ACTR']}
-ALST    : {_cts['ALST']}
-CB      : {_cts['CB']}
-CIN     : {_cts['CIN']}
-CNT     : {_cts['CNT']}
-CRS     : {_cts['CRS']}
-CSR     : {_cts['CSR']}
-DEPR    : {_cts['DEPR']}
-FCNT    : {_cts['FCNT']}
-FCI     : {_cts['FCI']}
-GRP     : {_cts['GRP']}
-LCP     : {_cts['LCP']}
-MgmtObj : {_cts['MGMTOBJ']}
-NOD     : {_cts['NOD']}
-NTP     : {_cts['NTP']}
-NTPR    : {_cts['NTPR']}
-PCH     : {_cts['PCH']}
-PDR     : {_cts['PDR']}
-REQ     : {_cts['REQ']}
-SCH     : {_cts['SCH']}
-SMD     : {_cts['SMD']}
-SUB     : {_cts['SUB']}
-TS      : {_cts['TS']}
-TSB     : {_cts['TSB']}
-TSI     : {_cts['TSI']}
-
-'''
-			resourceTypes += _markupText(f'[b]Total   : {_cts["total"]}[/b]')
-
-			# Not sure why rich does not use 1 per line for padding. For some unknown reasons
-			# we need to multiply the number of lines with 2 to get the correct padding.
-			# _padding = 9 + (miscHeight - 15) * 2
-			_padding = opsHeight + workersHeight + miscHeight +6 - len(resourceTypes.split('\n', allow_blank=True))
-			
-			panelResources = Panel(resourceTypes, 
-									box=box.ROUNDED, 
-									title=_markupText('[b]Resources[/b]'), 
-									title_align='left', 
-									padding=(0, 0, _padding, 1),
-									expand=True,
-									style=style)
-
-			result = Table.grid(expand=True, padding=(0, 1, 0, 0))
-			result.add_column(width=15)
-			result.add_column()
-			result.add_row(panelResources, rightGrid )
-
-			return result
-
-		# Assign the text style if not None.
-		if textStyle is None:
-			textStyle = style
-		if withProgress:
-			with L.consoleStatusWait('Collecting...'):
-				return _stats()
-		else:
-			return _stats()
-
-
+		return list(volumes.values())
 
 
 	#########################################################################
@@ -1131,145 +834,9 @@ skinparam linetype ortho
 		return result
 
 
-	def getResourceTreeText(self, maxLevel: int = 0) -> str:
-		"""	This function will generate a Text tree of a CSE's resource structure.
-
-			Args: 
-				maxLevel: Maximum tree level to render. Currently not supported.
-			
-			Return:
-				Pure text rendering of the resource tree.
-
-			Todo:
-				Support the *maxLevel* parameter.
-		"""
-		from rich.console import Console as RichConsole
-
-		console = RichConsole(color_system=None)
-		console.begin_capture()
-		console.print(self.getResourceTreeRich(maxLevel=maxLevel, withProgress=False))
-		return '\n'.join([item.rstrip() for item in console.end_capture().splitlines()])
-
-
-	def getResourceTreeRich(self, 
-							maxLevel: int = 0, 
-							parent: Optional[str] = None, 
-							style: Optional[Style] = Style(),
-							withProgress: Optional[bool] = True,
-							treeMode: Optional[TreeMode] = TreeMode.NORMAL) -> Tree:
-		"""	This function will generate a Rich tree structure of a CSE's resource structure.
-
-			Args:
-				maxLevel: The maximum level for the result tree.
-				parent: The resource ID from where to start the tree. The default is the CSEBase.
-				style: The Rich Style to use.
-				withProgress: Display a progress indicator while gathering the tree.
-			Return:
-				Return a Rich Tree object.
-		"""
-
-		def info(res: Resource) -> str:
-			"""	Retrieve further information about the current resource.
-			
-				This depends on the current `treeMode` mode.
-				
-				Args:
-					res: The resource to handle.
-			"""
-
-			# Determine extra infos
-			extraInfo = ''
-			if treeMode not in [ TreeMode.COMPACT, TreeMode.CONTENTONLY ]: 
-				# if res.ty in [ T.FCNT, T.FCI] :
-				# 	extraInfo = f' (cnd={res.cnd})'
-				match res.ty:
-					case ResourceTypes.FCNT | ResourceTypes.FCI:
-						extraInfo = f' ({res.cnf})' if res.cnf else ''
-					case ResourceTypes.CSEBase | ResourceTypes.CSEBaseAnnc | ResourceTypes.CSR:
-						extraInfo = f' (csi={res.csi})'
-
-			# Determine content
-			contentInfo = ''
-			if treeMode in [ TreeMode.CONTENT, TreeMode.CONTENTONLY ]:
-				match res.ty:
-					case ResourceTypes.CIN | ResourceTypes.TSI:
-						contentInfo = f'{res.con}' if res.con else ''
-					case ResourceTypes.FCNT | ResourceTypes.FCI:
-						contentInfo = ', '.join([ f'{attr}={str(res[attr])}' for attr in res.dict if self.validator.isExtraResourceAttribute(attr, res) ])
-
-			# construct the info
-			info = ''
-			match treeMode:
-				case TreeMode.COMPACT:
-					info = f'-> {res[C.attrRtype]}'
-				case TreeMode.CONTENT:
-					if len(contentInfo) > 0:
-						info = f'-> {res[C.attrRtype]}{extraInfo} | {contentInfo}'
-					else:
-						info = f'-> {res[C.attrRtype]}{extraInfo}'
-				case TreeMode.CONTENTONLY:
-					if len(contentInfo) > 0:
-						info = f'-> {contentInfo}'
-				case _: # treeMode == NORMAL
-					if res.isVirtual():
-						info = f'-> {res[C.attrRtype]}{extraInfo} (virtual)'
-					else:
-						info = f'-> {res[C.attrRtype]}{extraInfo} | ri={res.ri}'
-
-			return f'{res.rn} [dim]{info}[/dim]'
-
-
-		def getChildren(res:Resource, tree:Tree, level:int) -> None:
-			""" Recursively find and print the children in the tree structure. 
-
-				Args:
-					res: Current resource to handle.
-					tree: The current Rich Tree node.
-					level: The current resource tree level.
-			"""
-			if maxLevel > 0 and level == maxLevel:
-				return
-			chs = self.dispatcher.retrieveDirectChildResources(res.ri)
-			for ch in chs:
-				if ch.isVirtual() and not Configuration.console_treeIncludeVirtualResource:	# Ignore virual resources
-					continue
-				# Ignore resources/resource patterns 
-				ri = ch.ri
-				if len([ p for p in Configuration.console_hideResources if simpleMatch(p, ri) ]) > 0:
-					continue
-				branch = tree.add(info(ch))
-				getChildren(ch, branch, level+1)
-		
-
-		def getTree() -> Optional[Tree]:
-			"""	Build and return the resource tree.
-
-				Return:
-					A Rich Tree object, or *None*.
-			"""
-			if parent:
-				if not (res := self.dispatcher.retrieveResource(parent)):
-					return None
-			else:
-				res = getCSE()
-			if not res:
-				return None
-			tree = Tree(info(res), style=style, guide_style=style)
-			getChildren(res, tree, 0)
-			return tree
-
-		if withProgress:
-			with L.consoleStatusWait('Collecting...'):
-				tree = getTree()
-		else:
-			tree = getTree()
-
-		return tree
-
-
 	#########################################################################
 	#
-	#	Plugin and service related functions
+	#	Plugin, Interceptors and service related functions
 	#	
 
 	def getPlugins(self) -> str:
@@ -1327,6 +894,7 @@ skinparam linetype ortho
 								if hasattr(method.__func__, '_onEvents') and method.__func__._onEvents
 								for event in method.__func__._onEvents
 						]),
+						'isInterceptor': isinstance(p.instance, Interceptor),
 						'noRestartWhilePaused': p.noRestartWhilePaused,
 						'state': p.state.name,
 						'doc': p.doc,
@@ -1352,6 +920,86 @@ skinparam linetype ortho
 			import traceback
 			traceback.print_exc()
 			return None
+
+
+	systemPluginPrefix = 'acmecse.plugins.'
+	"""	Package prefix of the plugins that are part of the CSE. """
+
+	userPluginPrefix = 'plugins.'
+	"""	Package prefix of the user-provided plugins, loaded from the "plugins" directory in the base directory. """
+
+
+	def getPluginStatus(self) -> list[JSON]:
+		"""	Get a reduced overview of all plugins and their states, including
+			plugins that are disabled by the configuration.
+
+			Return:
+				A list of dictionaries, one per plugin. System plugins come before
+				user-provided plugins. Within each group, enabled plugins are sorted
+				by name, followed by the disabled plugins.
+		"""
+
+		def _isSystem(name: str) -> bool:
+			return name.startswith(self.systemPluginPrefix)
+
+		def _names(values: frozenset) -> list[str]:
+			# The ALL value is listed first, the rest sorted by name
+			return sorted((v.name for v in values), key=lambda n: (n != 'ALL', n))
+
+		# Collect the triggers (the registered @intercept handlers) of the interceptor plugins
+		triggers: dict[str, list[JSON]] = {}
+		for handler in interceptorManager._registry:
+			triggers.setdefault(interceptorPluginMapping.get(handler.func), []).append({
+				'function': handler.func.__name__,
+				'phase': _names(handler.phase),
+				'operation': _names(handler.operation),
+				'resourceTypes': _names(handler.resource),
+				'priority': handler.priority,
+			})
+
+		result: list[JSON] = [
+			{	'name': p.name,
+				'system': _isSystem(p.name),
+				'state': p.state.name if p.state else 'UNKNOWN',
+				'priority': p.priority,
+				'tags': p.tags or [],
+				'interceptor': isinstance(p.instance, Interceptor),
+				'triggers': sorted(triggers.get(p.name, []), key=lambda t: t['priority']),
+			}
+			for p in pluginManager.plugins.values()
+		]
+		result += [
+			{	'name': name,
+				'system': _isSystem(name),
+				'state': 'DISABLED',
+				'priority': None,
+				'tags': [],
+				'interceptor': False,
+				'triggers': [],
+			}
+			for name in pluginManager.unloadedPlugins
+		]
+		return sorted(result, key=lambda p: (not p['system'], p['state'] == 'DISABLED', p['name'].lower()))
+
+
+	def getInterceptors(self) -> str:
+		"""Get the current registered interceptors of the CSE.
+
+			Returns:
+				The registered interceptors of the CSE in JSON format.
+		"""
+		return json.dumps([
+			{	'plugin': interceptorPluginMapping.get(i.func),
+				'function': i.func.__name__,
+				'doc': i.func.__doc__.splitlines()[0].strip() if i.func.__doc__ else '',
+				'phase': [p.name for p in i.phase],
+				'operation': [o.name for o in i.operation],
+				'resourceTypes': [r.name if r else 'ALL' for r in i.resource],
+				'priority': i.priority,
+			}
+			for i in interceptorManager._registry
+
+		], indent=4)
 
 
 	def getServices(self) -> str:
@@ -1441,7 +1089,7 @@ function createResource() {{
 				for r in resdis:
 					typeShortname = r.typeShortname
 					attributes = {}
-					for attr in r.getAttributes():
+					for attr in r.attributeNames():
 						policy = self.validator.getAttributePolicy(r.ty, attr)
 						if policy.optionalCreate != RequestOptionality.NP:
 							attributes[attr] = r[attr]
@@ -1552,6 +1200,151 @@ function createResource() {{
 		return json.dumps(Configuration.all(), indent=4)
 
 
+	def uploadConfigFile(self, content: str, occasion: str = 'upload') -> str:
+		"""	Replace the CSE's configuration file with the given content.
+
+			The current configuration file is kept as the newest of the rotated backups, and the hash of the new
+			content is recorded, so that `Configuration._tryConfigFallback()` can fall back to a backup if the
+			new file fails to load at the next startup.
+
+			If the backup fails, the *backupFailed* event is raised, and the configuration file is not replaced.
+
+			Args:
+				content: The new configuration file content.
+				occasion: Why the configuration file is replaced: *upload* or *restore*. This is passed to the
+					*backupFailed* event.
+
+			Returns:
+				A JSON string with a success message.
+
+			Raises:
+				Exception: If the backup or the configuration file could not be written.
+		"""
+		backupDir = Configuration.configBackupDirectory()
+		if (count := Configuration.cse_operation_startup_configBackupCount) == 0:
+			# Backups are disabled: remove this configuration file's backups, and the parent directory if empty
+			shutil.rmtree(backupDir, ignore_errors = True)
+			try:
+				backupDir.parent.rmdir()
+			except OSError:	# Not empty (other configuration files' backups) or doesn't exist
+				pass
+		else:
+			try:
+				os.makedirs(backupDir, exist_ok = True)
+
+				# Remove the oldest backup, and all beyond the limit in case configBackupCount was lowered.
+				# Then rotate the backups. config-1.ini is the newest one
+				for backupFile in backupDir.glob(C.configBackupFile.format('*')):
+					if self._configBackupNumber(backupFile) >= count:
+						backupFile.unlink()
+				for i in range(count - 1, 0, -1):
+					if (backupFile := backupDir / C.configBackupFile.format(i)).exists():
+						backupFile.replace(backupDir / C.configBackupFile.format(i + 1))
+				if os.path.exists(Configuration.configfile):
+					shutil.copyfile(Configuration.configfile, backupDir / C.configBackupFile.format(1))
+
+				# Record the hash of the uploaded content. Only this exact file may be replaced by a backup at startup.
+				with open(backupDir / C.configBackupStateFile, 'w', encoding = 'utf-8') as f:
+					json.dump({	'lastUploadHash': hashlib.sha256(content.encode('utf-8')).hexdigest(),
+								'lastUploadTime': utcDatetime().isoformat() }, f, indent = 4)
+			except Exception as e:
+				eventManager.backupFailed(EventData(payload={	# type: ignore [attr-defined]
+					'type': 'configuration',
+					'occasion': occasion,
+					'directory': str(backupDir.absolute()),
+					'error': str(e),
+					'timestamp': utcTime(),
+				}))
+				raise
+
+		# newline='' so that the bytes on disk match the recorded hash on every OS
+		with open(Configuration.configfile, 'w', encoding = 'utf-8', newline = '') as f:
+			f.write(content)
+		return '{ "message": "Configuration file uploaded successfully. Don\'t forget to restart the CSE for changes to take effect." }'
+
+
+	@staticmethod
+	def _configBackupNumber(path: pathlib.Path) -> int:
+		"""	Return the number of a numbered configuration file backup, e.g. 3 for *config-3.ini*.
+
+			Args:
+				path: The path of the backup file.
+
+			Returns:
+				The backup number, or 0 if the file name doesn't contain a number.
+		"""
+		n = path.stem.rsplit('-', 1)[-1]
+		return int(n) if n.isdigit() else 0
+
+
+	def getConfigBackups(self) -> str:
+		"""	Get information about the backups of the current configuration file.
+
+			Returns:
+				A JSON string with the backup directory, the last upload time, the fallback status, and the
+				backup and broken files.
+		"""
+		backupDir = Configuration.configBackupDirectory()
+
+		def _fileInfo(path: pathlib.Path) -> JSON:
+			st = path.stat()
+			return { 'name': path.name,
+					 'size': st.st_size,
+					 'modified': datetime.datetime.fromtimestamp(st.st_mtime, tz = datetime.timezone.utc).isoformat() }
+
+		try:
+			lastUploadTime = json.loads((backupDir / C.configBackupStateFile).read_text(encoding = 'utf-8')).get('lastUploadTime')
+		except Exception:	# No upload yet, or no readable state
+			lastUploadTime = None
+
+		# Sort numerically, so that config-10.ini comes after config-9.ini
+		backups = sorted(backupDir.glob(C.configBackupFile.format('*')), key = self._configBackupNumber)
+		return json.dumps({ 'directory': str(backupDir),
+							'backupCount': Configuration.cse_operation_startup_configBackupCount,
+							'lastUploadTime': lastUploadTime,
+							'fallbackActive': Configuration._usingFallbackConfig,
+							'fallbackInfo': Configuration._fallbackInfo,
+							'backups': [ _fileInfo(p) for p in backups ],
+							'broken': [ _fileInfo(p) for p in sorted(backupDir.glob('broken-*.ini')) ] },
+						  indent = 4)
+
+
+	def getConfigBackupFile(self, number: str) -> Optional[str]:
+		"""	Get the content of a numbered configuration file backup.
+
+			Args:
+				number: The number of the backup, as in *config-<number>.ini*. 1 is the newest backup.
+
+			Returns:
+				The content of the backup file, or None if *number* is not a positive integer or the backup does not exist.
+		"""
+		if not number.isdigit() or int(number) < 1:	# Only plain numbers, so that no other file can be accessed
+			return None
+		try:
+			return (Configuration.configBackupDirectory() / C.configBackupFile.format(int(number))).read_text(encoding = 'utf-8')
+		except FileNotFoundError:
+			return None
+
+
+	def restoreConfigBackup(self, number: str) -> Optional[str]:
+		"""	Restore a numbered configuration file backup as the current configuration file.
+
+			This works like an upload of the backup's content: the current configuration file becomes
+			the newest backup, and the fallback still applies if the restored file fails to load.
+
+			Args:
+				number: The number of the backup, as in *config-<number>.ini*. 1 is the newest backup.
+
+			Returns:
+				A JSON string with a success message, or None if the backup does not exist.
+		"""
+		# Read the content before uploading, because the upload renumbers the backups
+		if (content := self.getConfigBackupFile(number)) is None:
+			return None
+		self.uploadConfigFile(content, 'restore')
+		return f'{{ "message": "Configuration file backup {number} restored successfully. Don\'t forget to restart the CSE for changes to take effect." }}'
+
+
 	def resetCSE(self) -> None:
 		"""Reset the CSE to its initial state.
 		"""
@@ -1573,6 +1366,209 @@ function createResource() {{
 		self.cseForceShutdown()	# This might not return (e.g. under Windows)
 
 
+	#########################################################################
+	#
+	#	Credential functions
+	#	
+
+	def reloadCredentials(self) -> str:
+		"""Reload the credentials from the credential storage.
+		"""
+		try:
+			self.securityManager.initAuthInformation()
+			return 'Credentials reloaded successfully'
+		except Exception as e:
+			return 'Error reloading credentials: ' + str(e)
 
 
+	def  _checkBindingPlugins(self, ty: BindingType) -> Optional[str]:
+		"""Check if the required binding plugins are enabled.
+
+			Args:
+				ty: The type of binding to check.
+			Returns:
+				None if the required binding plugins are enabled, or an error message if not.
+		"""
+		match ty:
+			case BindingType.HTTP if not pluginManager.httpServer:
+				return '{ "error": "HTTP server plugin is not enabled" }'
+			case BindingType.WS if not pluginManager.webSocketServer:
+				return '{ "error": "WebSocket server plugin is not enabled" }'
+		return None
+
+	
+	def getBasicCredentials(self, ty: BindingType) -> str:
+		"""Get the current HTTP or WS credentials of the CSE.
+
+			Args:
+				ty: The type of credentials to retrieve.
+			Returns:
+				The HTTP or WScredentials of the CSE in JSON format, 
+				or an error message if the HTTP server plugin is not enabled.
+		"""
+		if (error := self._checkBindingPlugins(ty)) is not None:
+			return error
+		match ty:
+			case BindingType.HTTP:
+				creds = self.credentialsManager.httpBasicAuthData.items()
+			case BindingType.WS:
+				creds = self.credentialsManager.wsBasicAuthData.items()
+			case _:
+				return '{ "error": "Invalid binding type" }'
+		return json.dumps({ u: truncateMiddle(p) for u, p in creds }, indent=4)
+
+
+	def addBasicCredentials(self, jsn: JSON, ty: BindingType) -> str:
+		"""Add new HTTP or WebSocket Basic credentials to the CSE.
+
+			Args:
+				jsn: A JSON object containing the new credentials in the format { "username": "password" }.
+				ty: The type of credentials to add.
+
+			Returns:
+				A JSON object with a message indicating success or failure.
+		"""
+		if (error := self._checkBindingPlugins(ty)) is not None:
+			return error
+		try:
+			# content check: must be a dict with exactly 2 keys: "username" and "password"
+			if not isinstance(jsn, dict) or len\
+				(jsn) != 2 or \
+				(u := jsn.get("username")) is None or (p := jsn.get("password")) is None:
+					return '{ "error": "Invalid JSON format. Expected a JSON object with {\"username\": \"<username>\", \"password\": \"<password>\"}." }'
+			self.credentialsManager.addBasicAuthEntry(u, p, ty)
+		except Exception as e:
+			return '{ "error": "Error adding credentials: ' + str(e) + '" }'
+
+		return '{ "message": "Credentials added successfully" }'
+
+
+	def updateBasicCredentials(self, jsn: JSON, ty: BindingType) -> str:
+		"""Update existing HTTP or WebSocket Basic credentials in the CSE.
+
+			Args:
+				jsn: A JSON object containing the updated credentials in the format { "username": "password" }.
+				ty: The type of credentials to update.
+
+			Returns:
+				A JSON object with a message indicating success or failure.
+		"""
+		if (error := self._checkBindingPlugins(ty)) is not None:
+			return error
+		try:
+			# content check: must be a dict with exactly 2 keys: "username" and "password"
+			if not isinstance(jsn, dict) or len(jsn) != 2 or (u := jsn.get("username")) is None or (p := jsn.get("password")) is None:
+				return '{ "error": "Invalid JSON format. Expected a JSON object with {\"username\": \"<username>\", \"password\": \"<password>\"} pairs." }'
+			self.credentialsManager.updateBasicAuthEntry(u, p, ty)
+		except Exception as e:
+			return '{ "error": "Error updating credentials: ' + str(e) + '" }'
+
+		return '{ "message": "Credentials updated successfully" }'
+
+
+	def deleteBasicCredentials(self, username: str, ty: BindingType) -> str:
+		"""Delete HTTP or WebSocket Basic credentials from the CSE.
+
+			Args:
+				username: The username of the credentials to delete.
+				ty: The type of credentials to delete.
+				
+			Returns:
+				A JSON object with a message indicating success or failure.
+		"""
+		if (error := self._checkBindingPlugins(ty)) is not None:
+			return error
+		try:
+			self.credentialsManager.deleteBasicAuthEntry(username, ty)
+		except Exception as e:
+			return '{ "error": "Error deleting credentials: ' + str(e) + '" }'
+
+		return '{ "message": "Credentials deleted successfully" }'
+
+
+	def getTokenCredentials(self, ty: BindingType) -> str:
+		"""Get the current HTTP or WebSocket Bearer credentials of the CSE.
+
+			Args:
+				ty: The type of credentials to retrieve.
+
+			Returns:
+				The HTTP or WebSocket Bearer credentials of the CSE in JSON format, 
+				or an error message if the corresponding server plugin is not enabled.
+		"""
+		if (error := self._checkBindingPlugins(ty)) is not None:
+			return error
+		match ty:
+			case BindingType.HTTP:
+				creds = self.credentialsManager.httpTokenAuthData 
+			case BindingType.WS:
+				creds = self.credentialsManager.wsTokenAuthData 
+			case _:
+				return '{ "error": "Invalid binding type" }'
+		return json.dumps([	truncateMiddle(t) for t in creds ], indent=4)
+
+
+	def addTokenCredentials(self, jsn: JSON, ty: BindingType) -> str:
+		"""Add new HTTP or WebSocket Token credentials to the CSE.
+
+			Args:
+				jsn: A JSON object containing the new credentials in the format { "username": "password" }.
+				ty: The type of credentials to add.
+
+			Returns:
+				A JSON object with a message indicating success or failure.
+		"""
+		if (error := self._checkBindingPlugins(ty)) is not None:
+			return error
+		try:
+			# content check: must be a dict with exactly 1 key: "token"
+			if not isinstance(jsn, dict) or len(jsn) != 1 or (t := jsn.get("token")) is None:
+				return '{ "error": "Invalid JSON format. Expected a JSON object with {\"token\": \"<token>\"}." }'
+			self.credentialsManager.addTokenEntry(t, ty)
+		except Exception as e:
+			return '{ "error": "Error adding credentials: ' + str(e) + '" }'
+		return '{ "message": "Credentials added successfully" }'
+
+
+	def updateTokenCredentials(self, jsn: JSON, ty: BindingType) -> str:
+		"""Update existing HTTP or WebSocket Token credentials in the CSE.
+
+			Args:
+				jsn: A JSON object containing the updated credentials in the format { "token": "<token>" }.
+				ty: The type of credentials to update.
+
+			Returns:
+				A JSON object with a message indicating success or failure.
+		"""
+		if (error := self._checkBindingPlugins(ty)) is not None:
+			return error
+		try:
+			# content check: must be a dict with exactly 2 keys: "token" and "new"
+			if not isinstance(jsn, dict) or len(jsn) != 2 or (t := jsn.get("token")) is None or (nt := jsn.get("new")) is None:
+				return '{ "error": "Invalid JSON format. Expected a JSON object with {\"token\": \"<token>\", \"new\": \"<new token>\"}." }'
+			self.credentialsManager.updateTokenEntry(t, nt, ty)
+		except Exception as e:
+			return '{ "error": "Error updating credentials: ' + str(e) + '" }'
+
+		return '{ "message": "Credentials updated successfully" }'
+
+
+	def deleteTokenCredentials(self, token: str, ty: BindingType) -> str:
+		"""Delete HTTP or WebSocket Token credentials from the CSE.
+
+			Args:
+				token: The token of the credentials to delete.
+				ty: The type of credentials to delete.
+				
+			Returns:
+				A JSON object with a message indicating success or failure.
+		"""
+		if (error := self._checkBindingPlugins(ty)) is not None:
+			return error
+		try:
+			self.credentialsManager.deleteTokenEntry(token, ty)
+		except Exception as e:
+			return '{ "error": "Error deleting credentials: ' + str(e) + '" }'
+
+		return '{ "message": "Credentials deleted successfully" }'
 

@@ -151,7 +151,7 @@
 	],
 	"st": [
 		{
-			"rtypes": [ "CNT", "CIN", "FCNT", "FCI" ], 
+			"rtypes": [ "CNT", "CIN", "FCNT", "FCI", "REQRESP"], 
 			"lname": "stateTag",
 			"ns": "m2m",
 			"type": "nonNegInteger",
@@ -245,10 +245,10 @@
 	"loc": [
 		{
 			"rtypes": [ "AE", "AEAnnc", "CSEBase", "CSEBaseAnnc", "CSR", "CSRAnnc", 
-						"CIN", "CINAnnc",
+						"CINAnnc",
 					    "CNT", "CNTAnnc", "CNT_LA", "CNT_OL",
 						"FCI", "FCIAnnc", "FCNT", "FCNTAnnc", "FCNT_LA", "FCNT_OL",
-						"TS", "TSAnnc", "TS_LA", "TS_OL", "TSI", "TSIAnnc", 
+						"TS", "TSAnnc", "TS_LA", "TS_OL", "TSIAnnc", 
 						"REQRESP" ],	
 			"lname": "location",
 			"ns": "m2m",
@@ -257,6 +257,17 @@
 			"oc": "O",
 			"ou": "O",
 			"od": "O",
+			"annc": "OA"
+		},
+		{
+			"rtypes": [ "CIN", "TSI" ],	
+			"lname": "location",
+			"ns": "m2m",
+			"type": "m2m:geoCoordinates",
+			"car": "01L",
+			"oc": "O",
+			"ou": "NP",
+			"od": "NP",
 			"annc": "OA"
 		},
 		{
@@ -657,6 +668,19 @@
 			"annc": "OA"
 		}
 	],
+	"avaSe": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "availStorage",
+			"ns": "m2m",
+			"type": "nonNegInteger",
+			"car": "01",
+			"oc": "O",	// read-only
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
 	"awi": [
 		{
 			"rtypes": [ "ANDI" ],
@@ -932,6 +956,25 @@
 			"annc": "OA"
 		}
 	],
+	"cfs": [
+		{
+			"rtypes": [ "REQUEST" ],
+			"lname": "contentFilterSyntax",
+			"ns": "m2m",
+			"type": "enum",
+			"etype": "m2m:contentFilterSyntax",
+			"car": "01"
+		}
+	],
+	"cfq": [
+		{
+			"rtypes": [ "REQUEST" ],
+			"lname": "contentFilterQuery",
+			"ns": "m2m",
+			"type": "string",
+			"car": "01"
+		}
+	],
 	"ch": [
 		{
 			"rtypes": [ "ALL" ],
@@ -959,7 +1002,7 @@
 			"rtypes": [ "ANDI", "ANDIAnnc", "ANI", "ANIAnnc", "BAT", "BATAnnc", "CRDS", "CRDSAnnc", 
 						"DATC", "DATCAnnc",   "DVC", "DVCAnnc", "DVI", "DVIAnnc", "EVL", "EVLAnnc", 
 						"FWR", "FWRAnnc", "MEM", "MEMAnnc","MNWK", "MNWKAnnc", "NYCFC", "NYCFCAnnc", "RBO", "RBOAnnc", 
-						"SIM", "SIMAnnc", "SWR", "SWRAnnc", "WIFIC", "WIFICAnnc"
+						"SIM", "SIMAnnc", "STOR", "STORAnnc", "SWR", "SWRAnnc", "WIFIC", "WIFICAnnc"
 					 ],
 			"lname": "mgmtLink",
 			"ns": "m2m",
@@ -1368,7 +1411,8 @@
 			"lname": "contentSerialization",
 			"ns": "m2m",
 			"type": "list",
-			"ltype": "string",	// m2m:serializations (string enum?)
+			"ltype": "enum",
+			"etype": "m2m:serializations",	
 			"car": "01",
 			"oc": "O",
 			"ou": "O",
@@ -1456,7 +1500,8 @@
 			"lname": "dynamicAuthorizationPoA",
 			"ns": "m2m",
 			"type": "list",
-			"ltype": "anyURI",
+			//"ltype": "anyURI",
+			"ltype": "ID",	// EXPERIMENTAL: using resource ID instead of a URI for PoA (pointing to an AE resource)
 			"car": "1LN",
 			"oc": "M",
 			"ou": "O",
@@ -1469,7 +1514,7 @@
 			"rtypes": [ "ANDI", "ANDIAnnc", "ANI", "ANIAnnc", "BAT", "BATAnnc", "CRDS", "CRDSAnnc", 
 						"DATC", "DATCAnnc",   "DVC", "DVCAnnc", "DVI", "DVIAnnc", "EVL", "EVLAnnc", 
 						"FWR", "FWRAnnc", "MEM", "MEMAnnc","MNWK", "MNWKAnnc", "NYCFC", "NYCFCAnnc", "RBO", "RBOAnnc", 
-						"SIM", "SIMAnnc", "SWR", "SWRAnnc", "WIFIC", "WIFICAnnc"
+						"SIM", "SIMAnnc", "STOR", "STORAnnc", "SWR", "SWRAnnc", "WIFIC", "WIFICAnnc"
 					 ],
 			"lname": "description",
 			"ns": "m2m",
@@ -2036,6 +2081,32 @@
 			"annc": "OA"
 		}
 	],
+	"filSm": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "fileSystem",
+			"ns": "m2m",
+			"type": "string",
+			"car": "01",
+			"oc": "O",	// read-write
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
+	"formt": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "format",
+			"ns": "m2m",
+			"type": "boolean",
+			"car": "01",
+			"oc": "O",	// read-write
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
 	"fwn": [
 		{
 			"rtypes": [ "FWR", "REQRESP" ],
@@ -2230,7 +2301,8 @@
 			"oc": "NP",
 			"ou": "NP",
 			"od": "NP",
-			"annc": "OA"
+			"annc": "OA",
+			"releases": [ "5" ]
 		},
 		{
 			"rtypes": [ "CSR" ],
@@ -2241,7 +2313,8 @@
 			"oc": "O",
 			"ou": "O",
 			"od": "O",
-			"annc": "OA"
+			"annc": "OA",
+			"releases": [ "5" ]
 		}
 	],
 	"icid": [
@@ -2908,6 +2981,19 @@
 			"annc": "OA"
 		}
 	],
+	"mbis": [
+		{
+			"rtypes": [ "CNT", "CNTAnnc", "REQRESP" ],
+			"lname": "maxByteSizePerInstance",
+			"ns": "m2m",
+			"type": "nonNegInteger",
+			"car": "01",
+			"oc": "O",
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
 	"mbs": [
 		{
 			"rtypes": [ "CNT", "CNTAnnc", "TS", "TSAnnc", "FCNT", "FCNTAnnc", "REQRESP" ],
@@ -3039,14 +3125,25 @@
 	],
 	"mei": [
 		{
-			"rtypes": [ "CSR", "REQRESP" ],
+			"rtypes": [ "AE", "CSR", "CSEBase", "REQRESP" ],
 			"lname": "M2M-Ext-ID",
 			"ns": "m2m",
-			"type": "string",
+			"type": "externalID",
 			"car": "01",
 			"oc": "O",
 			"ou": "O",
 			"od": "O",
+			"annc": "NA"
+		},
+		{
+			"rtypes": [ "TGR" ],
+			"lname": "M2M-Ext-ID",
+			"ns": "m2m",
+			"type": "externalID",
+			"car": "1",
+			"oc": "M",
+			"ou": "NP",
+			"od": "NP",
 			"annc": "NA"
 		}
 	],
@@ -3122,7 +3219,7 @@
 			"rtypes": [ "ANDI", "ANDIAnnc", "ANI", "ANIAnnc", "BAT", "BATAnnc", "CRDS", "CRDSAnnc", 
 						"DATC", "DATCAnnc",   "DVC", "DVCAnnc", "DVI", "DVIAnnc", "EVL", "EVLAnnc", 
 						"FWR", "FWRAnnc", "MEM", "MEMAnnc","MNWK", "MNWKAnnc", "NYCFC", "NYCFCAnnc", "RBO", "RBOAnnc", 
-						"SIM", "SIMAnnc", "SWR", "SWRAnnc", "WIFIC", "WIFICAnnc"
+						"SIM", "SIMAnnc", "STOR", "STORAnnc", "SWR", "SWRAnnc", "WIFIC", "WIFICAnnc"
 					 ],
 			"lname": "mgmtDefinition",
 			"ns": "m2m",
@@ -3140,7 +3237,7 @@
 			"rtypes": [ "ANDI", "ANDIAnnc", "ANI", "ANIAnnc", "BAT", "BATAnnc", "CRDS", "CRDSAnnc", 
 						"DATC", "DATCAnnc",   "DVC", "DVCAnnc", "DVI", "DVIAnnc", "EVL", "EVLAnnc", 
 						"FWR", "FWRAnnc", "MEM", "MEMAnnc","MNWK", "MNWKAnnc", "NYCFC", "NYCFCAnnc", "RBO", "RBOAnnc", 
-						"SIM", "SIMAnnc", "SWR", "SWRAnnc", "WIFIC", "WIFICAnnc"
+						"SIM", "SIMAnnc", "STOR", "STORAnnc", "SWR", "SWRAnnc", "WIFIC", "WIFICAnnc"
 					 ],
 			"lname": "mgmtSchema",
 			"ns": "m2m",
@@ -3308,6 +3405,32 @@
 			"type": "string",
 			"car": "01",
 			"oc": "O",
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],	
+	"mouOs": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "mountOptions",
+			"ns": "m2m",
+			"type": "string",
+			"car": "01",
+			"oc": "O",	// read-only
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
+	"mouPt": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "mountingPoint",
+			"ns": "m2m",
+			"type": "string",
+			"car": "01",
+			"oc": "O",	// read-write
 			"ou": "O",
 			"od": "O",
 			"annc": "OA"
@@ -3631,10 +3754,36 @@
 			"annc": "NA"
 		}
 	],
+	"nOFUs": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "numberOfForcedUnmounts",
+			"ns": "m2m",
+			"type": "nonNegInteger",
+			"car": "01",
+			"oc": "O",	// read-only
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
+	"nuOMs": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "numberOfMounts",
+			"ns": "m2m",
+			"type": "nonNegInteger",
+			"car": "01",
+			"oc": "O",	// read-only
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
 	"obis": [
 		{
 			"rtypes": [ "ANDI", "ANI", "BAT","CRDS", "DATC", "DVC", "DVI", "EVL", 
-						"FWR", "MEM", "MNWK", "NYCFC", "RBO", "SIM", "SWR", "WIFIC"
+						"FWR", "MEM", "MNWK", "NYCFC", "RBO", "SIM", "STOR", "SWR", "WIFIC"
 					 ],
 			"lname": "objectIDs",
 			"ns": "m2m",
@@ -3648,7 +3797,7 @@
 		},
 		{
 			"rtypes": [ "ANDIAnnc", "ANIAnnc", "BATAnnc", "CRDSAnnc", "DATCAnnc", "DVCAnnc", "DVIAnnc", "EVLAnnc", 
-						"FWRAnnc", "MEMAnnc","MNWKAnnc", "NYCFCAnnc", "RBOAnnc", "SIMAnnc", "SWRAnnc", "WIFICAnnc"
+						"FWRAnnc", "MEMAnnc","MNWKAnnc", "NYCFCAnnc", "RBOAnnc", "SIMAnnc", "STORAnnc", "SWRAnnc", "WIFICAnnc"
 					 ],
 			"lname": "objectIDs",
 			"ns": "m2m",
@@ -3664,7 +3813,7 @@
 	"obps": [
 		{
 			"rtypes": [ "ANDI", "ANI", "BAT", "CRDS", "DATC", "DVC", "DVI", "EVL", 
-						"FWR", "MEM", "MNWK", "NYCFC", "RBO", "SIM", "SWR", "WIFIC"
+						"FWR", "MEM", "MNWK", "NYCFC", "RBO", "SIM", "STOR", "SWR", "WIFIC"
 					 ],
 			"lname": "objectPaths",
 			"ns": "m2m",
@@ -3678,7 +3827,7 @@
 		},
 		{
 			"rtypes": [ "ANDIAnnc", "ANIAnnc", "BATAnnc", "CRDSAnnc", "DATCAnnc", "DVCAnnc", "DVIAnnc", "EVLAnnc", 
-						"FWRAnnc", "MEMAnnc","MNWKAnnc", "NYCFCAnnc", "RBOAnnc", "SIMAnnc", "SWRAnnc", "WIFICAnnc"
+						"FWRAnnc", "MEMAnnc","MNWKAnnc", "NYCFCAnnc", "RBOAnnc", "SIMAnnc", "STORAnnc", "SWRAnnc", "WIFICAnnc"
 					 ],
 			"lname": "objectPaths",
 			"ns": "m2m",
@@ -3820,7 +3969,7 @@
 			"lname": "pointOfAccess",
 			"ns": "m2m",
 			"type": "list",
-			"ltype": "anyURI",
+			"ltype": "pointOfAccess",
 			"car": "01L",
 			"oc": "O",
 			"ou": "O",
@@ -3832,7 +3981,7 @@
 			"lname": "pointOfAccess",
 			"ns": "m2m",
 			"type": "list",
-			"ltype": "anyURI",
+			"ltype": "pointOfAccess",
 			"car": "1L",
 			"oc": "O",
 			"ou": "O",
@@ -3998,6 +4147,19 @@
 			"annc": "OA"
 		}
 	],
+	"reaSd": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "readSpeed",
+			"ns": "m2m",
+			"type": "nonNegInteger",
+			"car": "01",
+			"oc": "O",	// read-only
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
 	"regs": [
 		{
 			"rtypes": [ "AE", "AEAnnc", "REQRESP" ],
@@ -4126,7 +4288,8 @@
 			"oc": "O",
 			"ou": "O",
 			"od": "O",
-			"annc": "NA"
+			"annc": "NA",
+			"releases": [ "4" ]
 		}
 	],
 	"rr": [
@@ -4581,7 +4744,8 @@
 			"oc": "M",
 			"ou": "NP",
 			"od": "NP",
-			"annc": "OA"
+			"annc": "OA",
+			"releases": [ "5" ]
 		},
 		{
 			"rtypes": [ "CSR" ],
@@ -4592,7 +4756,8 @@
 			"oc": "O",
 			"ou": "O",
 			"od": "NP",
-			"annc": "OA"
+			"annc": "OA",
+			"releases": [ "5" ]
 		}
 	],
 	"spn": [
@@ -4789,6 +4954,45 @@
 		}
 		// TODO STTEAnnc
 	],
+	"stoNe": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "storageName",
+			"ns": "m2m",
+			"type": "string",
+			"car": "01",
+			"oc": "O",	// read-write
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
+	"stoPe": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "storagePresence",
+			"ns": "m2m",
+			"type": "integer",
+			"car": "01",
+			"oc": "O",	// read-write
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
+	"stoTe": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "storageType",
+			"ns": "m2m",
+			"type": "nonNegInteger",
+			"car": "01",
+			"oc": "O",	// read-only
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
 	"sttrs": [
 		{
 			"rtypes": [ "STTE", "REQRESP" ],
@@ -4855,6 +5059,19 @@
 			"etype": "m2m:suid",
 			"car": "01",
 			"oc": "O",
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
+	"sus": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "status",
+			"ns": "m2m",
+			"type": "integer",
+			"car": "01",
+			"oc": "O",	// read-write
 			"ou": "O",
 			"od": "O",
 			"annc": "OA"
@@ -4948,9 +5165,76 @@
 			"annc": "NA"
 		}
 	],
+	"tia": [
+		{
+			"rtypes": [ "TGR", "REQRESP" ],
+			"lname": "triggerInfoAddress",
+			"ns": "m2m",
+			"type": "anyURI",
+			"car": "01",
+			"oc": "O",
+			"ou": "O",
+			"od": "O",
+			"annc": "NA"
+		}
+	],
+	"tiae": [
+		{
+			"rtypes": [ "TGR", "REQRESP" ],
+			"lname": "triggerInfoAE-ID",
+			"ns": "m2m",
+			"type": "ID",
+			"car": "01",
+			"oc": "O",
+			"ou": "O",
+			"od": "O",
+			"annc": "NA"
+		}
+	],
+	"tio": [
+		{
+			"rtypes": [ "TGR", "REQRESP" ],
+			"lname": "triggerInfoOperation",
+			"ns": "m2m",
+			"type": "enum",
+			"etype": "m2m:operation",
+			"car": "01",
+			"oc": "O",
+			"ou": "O",
+			"od": "O",
+			"annc": "NA"
+		}
+	],
+	"tirt": [
+		{
+			"rtypes": [ "TGR", "REQRESP" ],
+			"lname": "targetedResourceType",
+			"ns": "m2m",
+			"type": "enum",
+			"etype": "m2m:resourceType",
+			"car": "01",
+			"oc": "O",
+			"ou": "O",
+			"od": "O",
+			"annc": "NA"
+		}
+	],
+	"totSe": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "totalStorage",
+			"ns": "m2m",
+			"type": "nonNegInteger",
+			"car": "01",
+			"oc": "O",	// read-only
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
 	"tpe": [
 		{
-			"rtypes": [ "TGR" ],
+			"rtypes": [ "TGR", "REQRESP" ],
 			"lname": "triggerPurpose",
 			"ns": "m2m",
 			"type": "enum",
@@ -5001,10 +5285,21 @@
 	],
 	"tri": [
 		{
-			"rtypes": [ "CSR", "CSRAnnc", "REQRESP" ],
+			"rtypes": [ "AE", "CSR", "CSEBase", "REQRESP" ],
 			"lname": "Trigger-Recipient-ID",
 			"ns": "m2m",
-			"type": "string",
+			"type": "triggerRecipientID",
+			"car": "01",
+			"oc": "O",
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		},
+		{
+			"rtypes": [ "TGR" ],
+			"lname": "Trigger-Recipient-ID",
+			"ns": "m2m",
+			"type": "triggerRecipientID",
 			"car": "01",
 			"oc": "O",
 			"ou": "O",
@@ -5036,6 +5331,33 @@
 			"ou": "O",
 			"od": "O",
 			"annc": "OA"
+		}
+	],
+	"tst": [
+		{
+			"rtypes": [ "TGR", "REQRESP" ],
+			"lname": "triggerStatus",
+			"ns": "m2m",
+			"type": "enum",
+			"etype": "m2m:triggerStatus",
+			"car": "1",
+			"oc": "NP",
+			"ou": "NP",
+			"od": "NP",
+			"annc": "NA"
+		}
+	],
+	"tvt": [
+		{
+			"rtypes": [ "TGR", "REQRESP" ],
+			"lname": "triggerValidityTime",
+			"ns": "m2m",
+			"type": "duration",
+			"car": "1",
+			"oc": "M",
+			"ou": "O",
+			"od": "NP",
+			"annc": "NA"
 		}
 	],
 	"tws": [
@@ -5159,6 +5481,20 @@
 			"annc": "OA"
 		}
 	],
+	"unmot": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "unmount",
+			"ns": "m2m",
+			"type": "boolean",
+			"car": "01",
+			"oc": "O",	// read-write
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
+
 	// "m2m:uri": [
 	// 	{
 	// 		"rtypes": [ "UNKNOWN" ],
@@ -5186,6 +5522,19 @@
 			"type": "anyURI",
 			"car": "01",
 			"oc": "O",
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
+	"uuid": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "UUID",
+			"ns": "m2m",
+			"type": "string",
+			"car": "01",
+			"oc": "O",	// Write-Once
 			"ou": "O",
 			"od": "O",
 			"annc": "OA"
@@ -5236,6 +5585,19 @@
 			"type": "dcfg:wifiCredentials",
 			"car": "01",
 			"oc": "O",
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
+	"wriSd": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "writeSpeed",
+			"ns": "m2m",
+			"type": "nonNegInteger",
+			"car": "01",
+			"oc": "O",	// read-only
 			"ou": "O",
 			"od": "O",
 			"annc": "OA"
@@ -5611,11 +5973,33 @@
 			"annc": "NA"
 		}
 	],
+	"write": [
+		{
+			"rtypes": [ "STOR", "STORAnnc", "REQRESP" ],
+			"lname": "writable",
+			"ns": "m2m",
+			"type": "boolean",
+			"car": "01",
+			"oc": "O",	// read-only
+			"ou": "O",
+			"od": "O",
+			"annc": "OA"
+		}
+	],
+
 
 	//
 	//	PrimitiveContent
 	//
 
+	"m2m:agr": [
+		{
+			"rtypes": [ "RESPONSE" ],
+			"lname": "aggregatedResponse",
+			"ns": "m2m",
+			"type": "m2m:aggregatedResponse"
+		}
+	],
 	"m2m:rsp": [
 			{
 				"rtypes": [ "RESPONSE" ],

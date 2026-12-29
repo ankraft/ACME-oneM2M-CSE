@@ -9,7 +9,7 @@
 
 import unittest, sys
 if '..' not in sys.path:
-	sys.path.append('..')
+	sys.path.insert(0, '..')
 from acmecse.etc.Types import ResourceTypes as T, ResponseStatusCode as RC, Permission
 from init import *
 
@@ -132,7 +132,7 @@ class TestPCH(unittest.TestCase):
 		dct = 	{ 'm2m:pch' : { 
 					'rn' : f'{pchRN}2',
 				}}
-		_, rsc = CREATE(aeURL, TestPCH.originator, T.PCH, dct)
+		r, rsc = CREATE(aeURL, TestPCH.originator, T.PCH, dct)
 		self.assertEqual(rsc, RC.BAD_REQUEST)
 
 
@@ -199,6 +199,46 @@ class TestPCH(unittest.TestCase):
 		self.assertEqual(rsc, RC.OK)
 		self.assertEqual(findXPath(r, 'm2m:pch/rqag'), True)
 
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_retrievePCHforR3(self) -> None:
+		""" Retrieve <PCH> with a RVI<4 - rqag attribute should not be present """
+		r, rsc = RETRIEVE(pchURL, self.originator, headers={C.hfRVI : '3'})
+		self.assertEqual(rsc, RC.OK)
+		self.assertIsNone(findXPath(r, 'm2m:pch/rqag'))
+	
+
+	def test_createPCHforR3WithRQAGFail(self) -> None:
+		""" Create <PCH> with a RVI<4 and rqag attribute -> Fail """
+		dct = 	{ 'm2m:pch' : { 
+					'rn' : f'{pchRN}',
+					'rqag' : True,
+				}}
+		r, rsc = CREATE(ae2URL, self.originator2, T.PCH, dct, headers={C.hfRVI : '3'})
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_updatePCHforR3WithRQAGFail(self) -> None:
+		""" Update <PCH> with a RVI<4 and rqag attribute -> Fail """
+		
+		# Create a new <PCH> for the second AE first
+		dct:JSON = 	{ 'm2m:pch' : { 
+					'rn' : f'{pchRN}',
+				}}
+		r, rsc = CREATE(ae2URL, self.originator2, T.PCH, dct, headers={C.hfRVI : '3'})
+		self.assertEqual(rsc, RC.CREATED, r)
+
+		# Update the <PCH> with a RVI<4 and rqag attribute -> Fail
+		dct = 	{ 'm2m:pch' : { 
+					'rqag' : True,
+				}}
+		r, rsc = UPDATE(f'{ae2URL}/{pchRN}', self.originator2, dct, headers={C.hfRVI : '3'})
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+		# Delete the PCH again
+		r, rsc = DELETE(f'{ae2URL}/{pchRN}', self.originator2)
+		self.assertEqual(rsc, RC.DELETED, r)
+
 
 	@unittest.skipIf(noCSE, 'No CSEBase')
 	def test_deletePCHwrongOriginatorFail(self) -> None:
@@ -222,6 +262,8 @@ class TestPCH(unittest.TestCase):
 
 
 
+
+
 def run(testFailFast:bool) -> TestResult:
 
 	# Assign tests
@@ -240,6 +282,10 @@ def run(testFailFast:bool) -> TestResult:
 
 		'test_setAggreagstionState',
 		'test_getAggreagstionState',
+		'test_retrievePCHforR3',
+		'test_createPCHforR3WithRQAGFail',
+		'test_updatePCHforR3WithRQAGFail',
+
 
 		# delete tests
 		'test_deletePCHwrongOriginatorFail',

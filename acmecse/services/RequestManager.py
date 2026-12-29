@@ -19,7 +19,7 @@ from threading import Lock
 from ..etc.Types import JSON, BasicType, DesiredIdentifierResultType, FilterOperation, ResourceTypes, TYPE_CHECKING
 from ..etc.Types import FilterUsage, Operation, RequestCallback, RequestType, IdentifierScope
 from ..etc.Types import ResponseStatusCode, ResultContentType, RequestStatus, CSERequest, RequestHandler
-from ..etc.Types import ResourceTypes, ResponseStatusCode, ResponseType, Result, EventCategory
+from ..etc.Types import ResourceTypes, ResponseStatusCode, ResponseType, Result, EventCategory, resourceTypeDetails
 from ..etc.Types import CSERequest, ContentSerializationType, RequestResponseList, RequestResponse
 from ..etc.ResponseStatusCodes import ResponseException
 from ..etc.ResponseStatusCodes import BAD_REQUEST, NOT_FOUND, REQUEST_TIMEOUT, RELEASE_VERSION_NOT_SUPPORTED
@@ -27,7 +27,7 @@ from ..etc.ResponseStatusCodes import OPERATION_NOT_ALLOWED, REQUEST_TIMEOUT, TA
 from ..etc.DateUtils import getResourceDate, fromAbsRelTimestamp, utcTime, waitFor, toISO8601Date, fromDuration
 from ..etc.RequestUtils import determineSerialization, deserializeContent, filterAttributes, serializeData
 from ..etc.IDUtils import isCSERelative, toCSERelative, toSPRelative, isValidCSI, isValidAEI, uniqueRI, isAbsolute, isSPRelative
-from ..etc.IDUtils import localResourceID, getIdFromOriginator, getSPFromID, toAbsolute
+from ..etc.IDUtils import localResourceID, getIdFromOriginator, toAbsolute
 from ..etc.ACMEUtils import compareIDs, getIDFromPath
 from ..etc.ACMEUtils import isStructured, structuredPathFromRI
 from ..etc.Utils import isAcmeUrl, isCoAPUrl, isHttpUrl, isMQTTUrl, isWSUrl
@@ -47,12 +47,13 @@ from ..resources.REQ import REQ
 from ..resources.PCH import PCH
 
 if TYPE_CHECKING:
-	from ..runtime.Storage import Storage
 	from ..services.Dispatcher import Dispatcher
-	from ..services.RegistrationManager import RegistrationManager
+	from ..runtime.InterceptorManager import InterceptorManager
 	from ..services.NotificationManager import NotificationManager
-	from ..services.Validator import Validator
+	from ..services.RegistrationManager import RegistrationManager
 	from ..services.SecurityManager import SecurityManager
+	from ..runtime.Storage import Storage
+	from ..services.Validator import Validator
 
 
 # Type definition
@@ -72,39 +73,42 @@ expirationCheckFactor = 2.0
 """ This factor determines how often the monitor looks for expired request resources. """
 
 @eventHandler
-@requires(httpServer='acmecse.plugins.bindings.HttpServer', required=False)
 @requires(coapServer='acmecse.plugins.bindings.CoAPServer', required=False)
-@requires(mqttClient='acmecse.plugins.bindings.MQTTClient', required=False)
-@requires(websocketServer='acmecse.plugins.bindings.WebSocketServer', required=False)
-@requires(remoteCSEManager='acmecse.plugins.services.RemoteCSEManager', required=False)
-@requires(storage='acmecse.runtime.Storage')
 @requires(dispatcher='acmecse.services.Dispatcher')
-@requires(registration='acmecse.services.RegistrationManager')
+@requires(httpServer='acmecse.plugins.bindings.HttpServer', required=False)
+@requires(interceptorManager='acmecse.runtime.InterceptorManager')
+@requires(mqttClient='acmecse.plugins.bindings.MQTTClient', required=False)
 @requires(notificationManager='acmecse.services.NotificationManager')
-@requires(validator='acmecse.services.Validator')
+@requires(registration='acmecse.services.RegistrationManager')
+@requires(remoteCSEManager='acmecse.plugins.services.RemoteCSEManager', required=False)
 @requires(securityManager='acmecse.services.SecurityManager')
+@requires(storage='acmecse.runtime.Storage')
+@requires(validator='acmecse.services.Validator')
+@requires(websocketServer='acmecse.plugins.bindings.WebSocketServer', required=False)
 class RequestManager(metaclass=Singleton):
 	"""	RequestManager class.
 	"""
 
-	storage:Storage = None
-	"""	Injected Storage instance. """
-
 	dispatcher: Dispatcher = None
 	""" Injected Dispatcher instance. """
 
-	registration: RegistrationManager = None
-	""" Injected RegistrationManager instance. """
+	interceptorManager: InterceptorManager = None
+	""" Injected InterceptorManager instance. """
 
 	notificationManager: NotificationManager = None
 	""" Injected NotificationManager instance. """
 
-	validator: Validator = None
-	""" Injected Validator instance. """
+	registration: RegistrationManager = None
+	""" Injected RegistrationManager instance. """
 
 	securityManager: SecurityManager = None
 	""" Injected SecurityManager instance. """
 
+	storage:Storage = None
+	"""	Injected Storage instance. """
+
+	validator: Validator = None
+	""" Injected Validator instance. """
 
 	__slots__ = (
 		'_requestLock',
@@ -341,10 +345,26 @@ class RequestManager(metaclass=Singleton):
 		try:
 			res = self.requestHandlers[request.op].ownRequest(request)
 		except ResponseException as e:
-			res = Result(rsc = e.rsc, dbg = e.dbg, request = e.data)
+			res = Result(rsc=e.rsc, dbg=L.logWarn(e.dbg), request=e.data)
 
-		# Add to requests database
-		self.recordRequest(request, res)
+			# Call error response interceptors
+			self.interceptorManager.interceptErrorResponse(request, res)	
+		except Exception as e:
+			res = Result(rsc=ResponseStatusCode.INTERNAL_SERVER_ERROR, dbg=L.logErr(f'Error handling request', exc=e), request=request)
+
+		# Remove attributes depending on the release version indicator from the result
+		self.removeAttributesDependingOnReleaseVersion(res, request.rvi)
+
+		# Call request post-processing interceptors
+		try:
+			self.interceptorManager.interceptRequestPostProcessing(request, res)
+		except ResponseException as e:
+			res = Result(rsc=e.rsc, dbg=L.logWarn(e.dbg), request=e.data)
+
+			# Call error response interceptors
+			self.interceptorManager.interceptErrorResponse(request, res)	
+		except Exception as e:
+			res = Result(rsc=ResponseStatusCode.INTERNAL_SERVER_ERROR, dbg=L.logErr(f'Error handling request', exc=e), request=request)
 
 		return res
 
@@ -707,6 +727,8 @@ class RequestManager(metaclass=Singleton):
 			# Check whether the response contains a resource
 			if operationResult.resource:
 				if isinstance(operationResult.resource, Resource):
+					# Remove attributes depending on the release version indicator from the result
+					self.removeAttributesDependingOnReleaseVersion(operationResult, request.rvi)
 					pc = operationResult.resource.asDict()
 				else:
 					# Handle and remove the internal incomplete indicator
@@ -1162,6 +1184,9 @@ class RequestManager(metaclass=Singleton):
 			res = self.requestHandlers[request.op].sendRequest(request)
 		except ResponseException as e:
 			res = [ RequestResponse(request, Result(rsc=e.rsc, dbg=e.dbg, request=e.data)) ]
+		except Exception as e:
+			L.logErr(f'Error while sending request: {str(e)}', exc=e)
+			res = [ RequestResponse(request, Result(rsc=ResponseStatusCode.INTERNAL_SERVER_ERROR, dbg=str(e), request=request)) ]
 
 		# Add to requests database
 		for r in res:
@@ -1189,6 +1214,10 @@ class RequestManager(metaclass=Singleton):
 			if _request.id is None:
 				_request.id = to
 			_request.id = urllib.parse.unquote(_request.id)	# unquote URL
+			_request._targetURL = url	# store the target URL in the request for later use, e.g. in the interceptors
+
+			# Call the pre-send interceptor. This might adjust the request.
+			self.interceptorManager.interceptRequestPreSending(_request)
 
 			# Send the request via a PCH, if present
 			if pch:
@@ -1200,6 +1229,10 @@ class RequestManager(metaclass=Singleton):
 																			rvi=_request.rvi,
 																			request=request))
 				results.append( RequestResponse(_request, _result) )
+
+				# Call the post-send interceptor. This might adjust the result.
+				self.interceptorManager.interceptRequestPostSending(_request, _result)
+
 				continue
 
 			# Small optimization: if the target is a local resource and is NOT a normal notification receiving resource, then handle the request directly
@@ -1208,7 +1241,11 @@ class RequestManager(metaclass=Singleton):
 				not ResourceTypes.isNotificationEntity(targetType) and \
 				targetType != ResourceTypes.UNKNOWN:
 					_result = self.dispatcher.notifyLocalResource(_id, requestOriginator, request.pc)
+
 					results.append( RequestResponse(request, _result) )
+
+					# Call the post-send interceptor. This might adjust the result.
+					self.interceptorManager.interceptRequestPostSending(_request, _result)
 					continue
 
 			ct = request.ct
@@ -1225,21 +1262,33 @@ class RequestManager(metaclass=Singleton):
 						if not self.httpServer:
 							raise NotImplementedError(f'HTTP server not activated. Cannot send HTTP request to url: {url}')
 						self.requestHandlers[_request.op].httpEvent()	# send event
-						results.append( RequestResponse(_request, self.httpServer.sendHttpRequest(_request, url, isDirectURL)) )
+						_result = self.httpServer.sendHttpRequest(_request, url, isDirectURL)
+						results.append( RequestResponse(_request, _result) )
+
+						# Call the post-send interceptor. This might adjust the result.
+						self.interceptorManager.interceptRequestPostSending(_request, _result)
 						continue
 				
 					case _ if isMQTTUrl(url):
 						if not self.mqttClient:
 							raise NotImplementedError(f'MQTT client not activated. Cannot send MQTT request to url: {url}')
 						self.requestHandlers[_request.op].mqttEvent()	# send event
-						results.append( RequestResponse(_request, self.mqttClient.sendMqttRequest(_request, url, isDirectURL)) )
+						_result = self.mqttClient.sendMqttRequest(_request, url, isDirectURL)
+						results.append( RequestResponse(_request, _result) )
+
+						# Call the post-send interceptor. This might adjust the result.
+						self.interceptorManager.interceptRequestPostSending(_request, _result)
 						continue
 
 					case _ if isCoAPUrl(url):
 						if not self.coapServer:
 							raise NotImplementedError(f'CoAP server not activated. Cannot send CoAP request to url: {url}')
 						self.requestHandlers[_request.op].coapEvent()	# send event
-						results.append( RequestResponse(_request, self.coapServer.sendCoAPRequest(_request, url, isDirectURL)) )
+						_result = self.coapServer.sendCoAPRequest(_request, url, isDirectURL)
+						results.append( RequestResponse(_request, _result) )
+
+						# Call the post-send interceptor. This might adjust the result.
+						self.interceptorManager.interceptRequestPostSending(_request, _result)
 						continue
 
 					case _ if isWSUrl(url):
@@ -1247,21 +1296,45 @@ class RequestManager(metaclass=Singleton):
 							raise NotImplementedError(f'WebSocket server not activated. Cannot send WS request to url: {url}')
 						self.requestHandlers[_request.op].wsEvent()	# send event
 						try:
-							results.append( RequestResponse(_request, self.websocketServer.sendWSRequest(_request, url, isDirectURL)) )
+							_result = self.websocketServer.sendWSRequest(_request, url, isDirectURL)
+							results.append( RequestResponse(_request, _result) )
+
+							# Call the post-send interceptor. This might adjust the result.
+							self.interceptorManager.interceptRequestPostSending(_request, _result)
 						except TARGET_NOT_REACHABLE as e:
 							L.logWarn(f'WS request to unreachable target with url: {url}. Looking for next poa.')
+
+							# Call the interceptor for error responses. This might adjust the result.
+							self.interceptorManager.interceptErrorResponse(_request, Result(rsc=e.rsc, dbg=e.dbg, request=e.data))	
 						continue
 
 					# Special handling for ACME internal events.
 					# This might be more generalize when other opeations are supported as well
 					case _ if isAcmeUrl(url) and request.op == Operation.NOTIFY:
 						eventManager.acmeNotification(EventData(payload=(url, _request)))	# Don't wait for any real result
-						results.append( RequestResponse(_request, Result(rsc = ResponseStatusCode.OK)) )
+						_result = Result(rsc=ResponseStatusCode.OK)
+						results.append( RequestResponse(_request, _result) )
+
+						# Call the post-send interceptor. This might adjust the result.
+						self.interceptorManager.interceptRequestPostSending(_request, _result)
 						continue
 
 			except NotImplementedError as e:
-				results.append(RequestResponse(_request, 
-								   			   Result(rsc=ResponseStatusCode.TARGET_NOT_REACHABLE, dbg=L.logWarn(str(e)))))
+				_result = Result(rsc=ResponseStatusCode.TARGET_NOT_REACHABLE, dbg=L.logWarn(str(e)))
+				results.append(RequestResponse(_request, _result))
+
+				# Call the interceptor for error responses. This might adjust the result.
+				self.interceptorManager.interceptErrorResponse(_request, _result)	
+
+				return results
+
+			except ResponseException as e:
+				_result = Result(rsc=e.rsc, dbg=e.dbg, request=e.data)
+				results.append(RequestResponse(_request, _result))
+
+				# Call the interceptor for error responses. This might adjust the result.
+				self.interceptorManager.interceptErrorResponse(_request, _result)	
+
 				return results
 
 			# Fall-through if no case matched
@@ -1278,8 +1351,8 @@ class RequestManager(metaclass=Singleton):
 	#
 
 
-	def fillAndValidateCSERequest(self, cseRequest:Union[CSERequest, JSON], 
-			       						isResponse:Optional[bool]=False) -> CSERequest:
+	def fillAndValidateCSERequest(self, cseRequest: Union[CSERequest, JSON], 
+			       						isResponse: Optional[bool] = False) -> CSERequest:
 		"""	Fill a *cseRequest* object according to its request structure in the *Result.request* attribute.
 		"""
 		# ! Cannot be in RequestUtils bc to prevent circular import of CSE and validator
@@ -1335,6 +1408,13 @@ class RequestManager(metaclass=Singleton):
 				cseRequest.requestType = RequestType.RESPONSE	# This is a response if there is an rsc
 				isResponse = True
 
+			# RQI - requestIdentifier
+			# Check as early as possible
+			if (rqi := gget(cseRequest.originalRequest, 'rqi', greedy=False)):
+				cseRequest.rqi = rqi
+			else:
+				earlyError = L.logDebug('request identifier parameter is mandatory in request')
+
 			# FR - originator 
 			# if not (fr := gget(cseRequest.originalRequest, 'fr', greedy = False)) and not isResponse and not (cseRequest.ty == ResourceTypes.AE and cseRequest.op == Operation.CREATE):
 			# 	raise BAD_REQUEST(L.logDebug('from/originator parameter is mandatory in request'), data = cseRequest)
@@ -1342,13 +1422,6 @@ class RequestManager(metaclass=Singleton):
 			# 	cseRequest.originator = fr
 			cseRequest.originator = cseRequest.originalOriginator = gget(cseRequest.originalRequest, 'fr', greedy=False)
 			self._originatorAdaptToScope(cseRequest, True)	# Convert "from" to CSE-relative format if possible
-
-			# RQI - requestIdentifier
-			# Check as early as possible
-			if (rqi := gget(cseRequest.originalRequest, 'rqi', greedy=False)):
-				cseRequest.rqi = rqi
-			else:
-				earlyError = L.logDebug('request identifier parameter is mandatory in request')
 
 			# TO - target
 			if not (to := gget(cseRequest.originalRequest, 'to', greedy=False)) and not isResponse:
@@ -1366,7 +1439,8 @@ class RequestManager(metaclass=Singleton):
 						else:
 							earlyError = L.logWarn(f'invalid CSE-ID or AE-ID for "to" parameter in response: {to}. ')
 					else:
-						cseRequest.id, cseRequest.csi, cseRequest.srn, cseRequest.spid, dbg = getIDFromPath(to)
+						# The following unpacks an IDResult structure!
+						cseRequest.id, cseRequest.csi, cseRequest.srn, cseRequest.spid, dbg, _ = getIDFromPath(to)
 						if dbg:
 							raise BAD_REQUEST(f'"to": {dbg}', data=cseRequest)
 
@@ -1374,7 +1448,6 @@ class RequestManager(metaclass=Singleton):
 						# convert the ID to SP-relative format
 						if cseRequest.spid == RC.cseSPIDSlashLess:
 							cseRequest.id = toSPRelative(cseRequest.id)
-						# L.inspect(cseRequest)
 
 			if earlyError:
 				raise BAD_REQUEST(earlyError, data=cseRequest)
@@ -1411,10 +1484,6 @@ class RequestManager(metaclass=Singleton):
 			# Late check for Originator happens here, because we need to know the resource type and operation
 			if not cseRequest.originator and not isResponse and not (cseRequest.ty == ResourceTypes.AE and cseRequest.op == Operation.CREATE):
 				raise BAD_REQUEST(L.logDebug('from/originator parameter is mandatory in request'), data=cseRequest)
-
-			# Check identifiers
-			if not isResponse and not cseRequest.id and not cseRequest.srn:
-				raise NOT_FOUND(L.logDebug('missing identifier (no id nor srn)'), data=cseRequest)
 
 			# OT - originating timestamp
 			if ot := gget(cseRequest.originalRequest, 'ot', greedy=False):
@@ -1554,6 +1623,7 @@ class RequestManager(metaclass=Singleton):
 				for h in ( 'lim', 'lvl', 'ofst', 'arp',
 						   'crb', 'cra', 'ms', 'us', 'sts', 'stb', 'exb', 'exa', 'lbq', 'sza', 'szb', 'catr', 'patr',
 						   'smf', 
+						   'cfs', 'cfq',
 						   'aq'):
 					if (v := gget(fcAttrs, h)) is not None:	# may be int
 						cseRequest.fc.set(h, v)
@@ -1579,7 +1649,11 @@ class RequestManager(metaclass=Singleton):
 							cseRequest.fc._geom = v
 						if (v := gget(fcAttrs, 'gsf')) is not None:
 							cseRequest.fc.gsf = v
-				
+
+				# Check content-based query attributes validation
+				if cseRequest.fc.cfs is not None and cseRequest.fc.cfq is None:
+					raise BAD_REQUEST(L.logDebug('cfq must be provided if cfs is provided for a content-based query'), data=cseRequest)
+
 				# Copy all remaining attributes as filter criteria!
 
 				for h in list(fcAttrs.keys()): 
@@ -1592,13 +1666,14 @@ class RequestManager(metaclass=Singleton):
 					raise BAD_REQUEST(L.logDebug(f'Missing primitive content or body in request for operation: {cseRequest.op}'), data=cseRequest)
 			else:
 				cseRequest.pc = cseRequest.originalRequest.get('pc')	# The reqeust.pc contains the primitive content
-				cseRequest.topElememt = list(cseRequest.pc.keys())[0] if cseRequest.pc else None
+				cseRequest.topElement = list(cseRequest.pc.keys())[0] if cseRequest.pc else None
 				try:
-					self.validator.validatePrimitiveContent(cseRequest.pc, cseRequest.topElememt)
+					self.validator.validateResourceShortname(cseRequest)
+					self.validator.validatePrimitiveContent(cseRequest.pc, cseRequest.topElement)
 				except ResponseException as e:
 					L.isDebug and L.logDebug(e.dbg)
 					e.data = cseRequest
-					raise e
+					raise e from e
 			
 			# Check whether none or all of sqi, smf and rcn=semantic content is set, otherwise error
 			if cseRequest.sqi and cseRequest.rcn != ResultContentType.semanticContent:
@@ -1747,7 +1822,7 @@ class RequestManager(metaclass=Singleton):
 			L.isDebug and L.logDebug(f'Direct URL: {uri}')
 			return [ (uri, 
 					  None, 
-					  RC.releaseVersion, 
+					  request.rvi if request.rvi else RC.releaseVersion,
 					  None, 
 					  originator, 
 					  uri, 
@@ -2043,7 +2118,7 @@ class RequestManager(metaclass=Singleton):
 #	Requests recording
 #
 
-	def recordRequest(self, request:Optional[CSERequest], result:Result) -> None:
+	def  recordRequest(self, request:Optional[CSERequest], result:Result) -> None:
 		""" Record a request and its response in the database.
 		
 			Args:
@@ -2109,7 +2184,63 @@ class RequestManager(metaclass=Singleton):
 						   request.originalRequest,
 						   response,
 						   self.requestRingBuffer.append)
-	
+
+
+	def removeAttributesDependingOnReleaseVersion(self, result:Result, rvi:Optional[str]) -> None:
+		""" Remove attributes from the result depending on the release version indicator (rvi)
+			of the original request, recursing into any embedded child resources (eg. from
+			an rcn=4 discovery result).
+
+			Args:
+				result: Result object containing the resource.
+				rvi: Release version indicator of the original request.
+		"""
+		if not rvi:
+			return
+
+		# Does the result contain a resource?
+		if not isinstance(result.resource, Resource):
+			return
+		_res: Resource = result.resource	# type: ignore[assignment]
+
+		_releases = [ rvi ]
+
+		def _removeInvalidAttributesFromDict(dct: JSON, ty: ResourceTypes) -> None:
+			""" Recursively remove attributes that are not valid for any of *_releases* from
+				an embedded child resource's plain dict (eg. one entry of an rcn=4 discovery
+				result's child-resource-type list).
+
+				Args:
+					dct: The embedded child resource's dictionary.
+					ty: The resource type that *dct* represents.
+			"""
+			childTypes = details.childResourceTypes if (details := resourceTypeDetails.get(ty)) else []
+
+			for attr in list(dct.keys()):
+				if self.validator.getAttributePolicy(ty, attr):
+					if not self.validator.isAttributeValidForAnyRelease(attr, ty, _releases):
+						L.isDebug and L.logDebug(f'Removing attribute {attr} from embedded resource (type: {ty}) due to release version {rvi}')
+						del dct[attr]
+				elif (childTy := ResourceTypes.fromTypeShortname(attr)) in childTypes:
+					for child in dct[attr]:
+						_removeInvalidAttributesFromDict(child, childTy)
+				# else: unrecognized key - leave it alone
+
+		childTypes = details.childResourceTypes if (details := resourceTypeDetails.get(_res.ty)) else []
+
+		# remove attributes from the resource depending on the release version indicator
+		for attr in _res.attributeNames():
+			if self.validator.getAttributePolicy(_res.ty, attr):
+				if not self.validator.isAttributeValidForAnyRelease(attr, _res.ty, _releases):
+					L.isDebug and L.logDebug(f'Removing attribute {attr} from resource due to release version {rvi}')
+					_res.delAttribute(attr, setNone=False)
+			elif (childTy := ResourceTypes.fromTypeShortname(attr)) in childTypes:
+				for child in _res[attr]:
+					_removeInvalidAttributesFromDict(child, childTy)
+			# else: unrecognized key - leave it alone
+
+
+		
 class RequestRingBuffer(RingBuffer[JSON]):
 	"""	A ring buffer for requests.
 	

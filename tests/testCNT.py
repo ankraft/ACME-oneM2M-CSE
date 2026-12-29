@@ -9,7 +9,7 @@
 
 import unittest, sys
 if '..' not in sys.path:
-	sys.path.append('..')
+	sys.path.insert(0, '..')
 from acmecse.etc.Types import ResourceTypes as T, ResponseStatusCode as RC
 from init import *
 
@@ -276,6 +276,7 @@ class TestCNT(unittest.TestCase):
 		r, rsc = CREATE(cseURL, None, T.CNT, dct) # Without originator !!
 		self.assertNotEqual(rsc, RC.CREATED)
 
+
 	@unittest.skipIf(noCSE, 'No CSEBase')
 	def test_createCNTwithWrongTypeShortname(self) -> None:
 		"""	Create <CNT> with wrong typeShortname -> Fail"""
@@ -284,6 +285,124 @@ class TestCNT(unittest.TestCase):
 				}}
 		r, rsc = CREATE(cseURL, ORIGINATOR, T.CNT, dct) # Without originator !!
 		self.assertNotEqual(rsc, RC.CREATED)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createCNTwithLaOlResourcenameFail(self) -> None:
+		"""	Create <CNT> under <CNT> with 'la' and 'ol' resource names -> Fail"""
+
+		# Create parent CNT under CSEBase first
+		dct = 	{ 'm2m:cnt' : { 
+					'rn' : cntRN
+				}}
+		r, rsc = CREATE(cseURL, ORIGINATOR, T.CNT, dct) # With Admin originator !!
+		self.assertEqual(rsc, RC.CREATED)
+
+		# Now create child CNT with 'la' resource name
+		dct = 	{ 'm2m:cnt' : { 
+					'rn' : 'la'
+				}}
+		r, rsc = CREATE(f'{cseURL}/{cntRN}', ORIGINATOR, T.CNT, dct) 
+		self.assertEqual(rsc, RC.CONFLICT, r)
+
+		# Now create child CNT with 'ol' resource name
+		dct = 	{ 'm2m:cnt' : { 
+					'rn' : 'ol'
+				}}
+		r, rsc = CREATE(f'{cseURL}/{cntRN}', ORIGINATOR, T.CNT, dct) 
+		self.assertEqual(rsc, RC.CONFLICT, r)
+
+		# Delete the parent CNT
+		_, rsc = DELETE(f'{cseURL}/{cntRN}', ORIGINATOR)
+		self.assertEqual(rsc, RC.DELETED)
+
+
+	#
+	#	Test mbis attribute
+	#
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_createCNTWithMBISGreaterThanMBSFail(self) -> None:
+		"""	Create <CNT> with mbis greater than mbs -> Fail"""
+		dct = 	{ 'm2m:cnt' : { 
+					'rn' : cntRN,
+					'mbs' : 100,
+					'mbis': 101
+				}}
+		r, rsc = CREATE(aeURL, TestCNT.originator, T.CNT, dct) 
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_updateCNTWithMBISGreaterThanMBSinOneUpdateFail(self) -> None:
+		"""	Update <CNT> with mbis greater than mbs (in one single UPDATE) -> Fail"""
+		# Create a CNT first
+		dct = 	{ 'm2m:cnt' : { 
+					'rn' : cntRN,
+					'mbs' : 100,
+					'mbis': 50
+				}}
+		r, rsc = CREATE(aeURL, TestCNT.originator, T.CNT, dct) 
+		self.assertEqual(rsc, RC.CREATED, r)
+
+		# Now update the CNT with mbis greater than mbs
+		dct = 	{ 'm2m:cnt' : { 
+					'mbs' : 100,
+					'mbis': 101
+				}}
+		r, rsc = UPDATE(f'{aeURL}/{cntRN}', TestCNT.originator, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+		# Clean up by deleting the CNT
+		_, rsc = DELETE(f'{aeURL}/{cntRN}', TestCNT.originator)
+		self.assertEqual(rsc, RC.DELETED)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_updateCNTWithMBISGreaterThanMBSinWithoutMBSFail(self) -> None:
+		"""	Update <CNT> with mbis greater than mbs without updating mbs (only mbis) -> Fail"""
+		# Create a CNT first
+		dct = 	{ 'm2m:cnt' : { 
+					'rn' : cntRN,
+					'mbs' : 100,
+					'mbis': 50
+				}}
+		r, rsc = CREATE(aeURL, TestCNT.originator, T.CNT, dct) 
+		self.assertEqual(rsc, RC.CREATED, r)
+
+		# Now update the CNT with mbis greater than mbs without updating mbs
+		dct = 	{ 'm2m:cnt' : { 
+					'mbis': 101
+				}}
+		r, rsc = UPDATE(f'{aeURL}/{cntRN}', TestCNT.originator, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+		# Clean up by deleting the CNT
+		_, rsc = DELETE(f'{aeURL}/{cntRN}', TestCNT.originator)
+		self.assertEqual(rsc, RC.DELETED)
+
+
+	@unittest.skipIf(noCSE, 'No CSEBase')
+	def test_updateCNTWithMBISGreaterThanMBSinWithoutMBISFail(self) -> None:
+		"""	Update <CNT> with mbis greater than mbs without updating mbis (only mbs) -> Fail"""
+		# Create a CNT first
+		dct = 	{ 'm2m:cnt' : { 
+					'rn' : cntRN,
+					'mbs' : 100,
+					'mbis': 50
+				}}
+		r, rsc = CREATE(aeURL, TestCNT.originator, T.CNT, dct) 
+		self.assertEqual(rsc, RC.CREATED, r)
+
+		# Now update the CNT with mbis greater than mbs without updating mbis,
+		dct = 	{ 'm2m:cnt' : { 
+					'mbs': 25
+				}}
+		r, rsc = UPDATE(f'{aeURL}/{cntRN}', TestCNT.originator, dct)
+		self.assertEqual(rsc, RC.BAD_REQUEST, r)
+
+		# Clean up by deleting the CNT
+		_, rsc = DELETE(f'{aeURL}/{cntRN}', TestCNT.originator)
+		self.assertEqual(rsc, RC.DELETED)
 
 
 def run(testFailFast:bool) -> TestResult:
@@ -316,6 +435,13 @@ def run(testFailFast:bool) -> TestResult:
 
 		'test_createCNTWithoutOriginator',
 		'test_createCNTwithWrongTypeShortname',
+		'test_createCNTwithLaOlResourcenameFail',
+
+		# Test mbis attribute
+		'test_createCNTWithMBISGreaterThanMBSFail',
+		'test_updateCNTWithMBISGreaterThanMBSinOneUpdateFail',
+		'test_updateCNTWithMBISGreaterThanMBSinWithoutMBSFail',
+		'test_updateCNTWithMBISGreaterThanMBSinWithoutMBISFail',
 	
 	])
 

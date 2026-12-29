@@ -192,7 +192,8 @@
 			"scp",
 			"tren",
 			"ape",
-			"or"
+			"or",
+			"tri"
 		],
 		"childResourceTypes": [
 			"ACP",
@@ -208,6 +209,7 @@
 			"PRP",
 			"SMD",
 			"SUB",
+			"TGR",
 			"TS",
 			"TSB" 
 		]
@@ -266,6 +268,7 @@
 			"GRPAnnc",
 			"LCPAnnc",
 			"PRMRAnnc",
+			"SUB",
 			"TS", 
 			"TSAnnc" 
 		]
@@ -434,6 +437,7 @@
 
 			// Resource attributes
 			"mni",
+			"mbis",
 			"mbs",
 			"mia",
 			"cni",
@@ -483,6 +487,7 @@
 
 			// Resource attributes
 			"mni",
+			"mbis",
 			"mbs",
 			"mia",
 			"li",
@@ -597,7 +602,9 @@
 			"nl",
 			"poa",
 			"srt",
-			"srv"
+			"srv",
+			"mei",		// this is experimental, not in the standard, but we need this attribute to fill the <csr> resources
+			"tri"		// this is experimental, not in the standard, but we need this attribute to fill the <csr> resources
 		],
 		"childResourceTypes": [
 			"ACP",
@@ -722,7 +729,8 @@
 			"egid",
 			"tren",
 			"ape",
-			"srv"
+			"srv",
+			"tri"
 		],
 
 		// 	# TODO ^^^ Add Attribute EnableTimeCompensation, also in CSRAnnc
@@ -959,6 +967,7 @@
 		"isRequestCreatable": false,
 		"isRequestUpdatable": false,
 		"inheritACP": true,
+		"isSpecializationBaseResource": true,
 
 		"attributes": [
 			// Common and universal attributes
@@ -1332,7 +1341,7 @@
 			"ast",
 			"daci",
 
-		// Resource attributes
+			// Resource attributes
 			"ni",
 			"hcl",
 			"hael",
@@ -1970,7 +1979,13 @@
 			// Resource attributes
 			"mei",
 			"tri",
-			"tpe"
+			"tpe",
+			"tst",
+			"tvt",
+			"tiae",
+			"tia",
+			"tio",
+			"tirt"
 			// TODO continue with the rest of the attributes
 		],
 
@@ -3390,6 +3405,112 @@
 			"sist",
 			"sity",
 			"spn"
+		]
+	},
+
+	"STOR": {
+		"typeName": "m2m:stor",
+		"fullName": "Storage",
+		"announcedType": "STORAnnc",
+		"type": 13,
+		"mgmtType": 1032,
+		"isMgmtSpecialization": true,
+
+		"attributes": [
+			// Common and universal attributes
+			"rn",
+			"ty",
+			"ri",
+			"pi",
+			"ct",
+			"lt",
+			"et",
+			"lbl",
+			"cstn",
+			"acpi",
+			"at",
+			"aa",
+			"ast",
+			"daci",
+
+			// MgmtObj attributes
+			"mgd",
+			"obis",
+			"obps",
+			"dc",
+			"mgs",
+			"cmlk",
+
+			// Resource attributes
+			"uuid",
+			"stoTe",
+			"wriSd",
+			"reaSd",
+			"avaSe",
+			"totSe",
+			"stoPe",
+			"sus",
+			"nuOMs",
+			"nOFUs",
+			"filSm",
+			"stoNe",
+			"mouPt",
+			"formt",
+			"unmot",
+			"mouOs",
+			"write"
+		]
+	},
+
+	"STORAnnc" : {
+		"typeName": "dcfg:storA",
+		"fullName": "Storage Announced",
+		"type": 10013,
+		"mgmtType": 1032,
+		"isAnnouncedResource": true,
+		"isMgmtSpecialization": true,
+
+		"attributes": [
+			// Common and universal attributes
+			"rn",
+			"ty",
+			"ri",
+			"pi",
+			"ct",
+			"lt",
+			"et",
+			"lbl",
+			"acpi",
+			"daci",
+			"lnk",
+			"ast",
+
+			// MgmtObj attributes
+			"mgd",
+			"obis",
+			"obps",
+			"dc",
+			"mgs",
+			"cmlk",
+
+			// Resource attributes
+			"uuid",
+			"stoTe",
+			"wriSd",
+			"reaSd",
+			"avaSe",
+			"totSe",
+			"stoPe",
+			"sus",
+			"nuOMs",
+			"nOFUs",
+			"filSm",
+			"stoNe",
+			"mouPt",
+			"formt",
+			"unmot",
+			"mouOs",
+			"write"
 		]
 	},
 

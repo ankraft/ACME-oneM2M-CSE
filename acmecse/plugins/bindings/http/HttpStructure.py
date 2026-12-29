@@ -12,15 +12,18 @@ from typing import Optional, TYPE_CHECKING
 from acmecse.runtime.Logging import Logging as L
 from acmecse.helpers.PluginManager import plugin, start, configure, requires
 from acmecse.runtime.Configuration import Configuration
+from acmecse.etc.Types import AuthorizationResult
 
 if TYPE_CHECKING:
 	from acmecse.runtime.Management import ManagementSupport
+	from acmecse.runtime.RichViews import RichViews
 	from acmecse.plugins.bindings.HttpServer import HttpServer
 
 
 @plugin(tags=['acme', 'core'])
 @requires(httpServer='acmecse.plugins.bindings.HttpServer')
 @requires(managementSupport='acmecse.runtime.Management')
+@requires(richViews='acmecse.runtime.RichViews')
 class HttpStructure:
 	"""	Plugin class to add the Structure functionality to the HTTP server.
 
@@ -29,6 +32,9 @@ class HttpStructure:
 
 	managementSupport: ManagementSupport = None
 	""" Injected ManagementSupport instance. """
+
+	richViews: RichViews = None
+	""" Injected RichViews instance. """
 
 	# "httpServer" is injected by the PluginManager, only if the HttpServer plugin is loaded and the dependency can be resolved.
 	httpServer: HttpServer = None	# type: ignore
@@ -55,6 +61,7 @@ class HttpStructure:
 		"""
 		parser = config.configParser
 		config.http_enableStructureEndpoint = parser.getboolean('http', 'enableStructureEndpoint', fallback=False)
+		config.http_security_structureEndpointUser = parser.get('http.security', 'structureEndpointUser', fallback='')	
 
 
 	def handleStructure(self, path: Optional[str] = 'puml') -> Response: # type: ignore
@@ -62,16 +69,24 @@ class HttpStructure:
 			and registrar / registree deployment.
 			An optional parameter 'lvl=<int>' can limit the generated resource tree's depth.
 		"""
+
 		with self.httpServer.flaskApp.app_context():
 			from flask import Response, request
+
+			# Check, when authentication is enabled, the user is authorized, else return status 401
+			if self.httpServer.authenticate(Configuration.http_security_structureEndpointUser) == AuthorizationResult.UNAUTHORIZED:
+				return Response(status=401)
+
+			# Check if the HTTP server is stopped and return a 503 Service Unavailable response if it is.
 			if self.httpServer.isStopped:
 				return Response('Service not available', status=503)
+			
 			lvl = request.args.get('lvl', default=0, type=int)
 			match path:
 				case 'puml':
 					return Response(response=self.managementSupport.getStructurePuml(lvl), headers=self.httpServer._responseHeaders)
 				case 'text':
-					return Response(response=self.managementSupport.getResourceTreeText(lvl), headers=self.httpServer._responseHeaders)
+					return Response(response=self.richViews.getResourceTreeText(lvl), headers=self.httpServer._responseHeaders)
 				case 'help':
 					return Response(response='''ACME oneM2M CSE Structure Commands
 							

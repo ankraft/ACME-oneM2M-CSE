@@ -139,7 +139,7 @@ class PostgreSQLBinding(DBBinding):
 			''')
 	
 
-	def backupDB(self, dir:str) -> bool:
+	def backupDB(self, dir:str, occasion:str) -> bool:
 		# L.isDebug and L.logDebug(f'Database backup is not supported for PostgreSQL. Skipping.')
 		return True
 

@@ -147,6 +147,8 @@ class Factory(metaclass=Singleton):
 		from ..resources.mgmtobjs.SIMAnnc import SIMAnnc
 		from ..resources.mgmtobjs.MNWK import MNWK
 		from ..resources.mgmtobjs.MNWKAnnc import MNWKAnnc
+		from ..resources.mgmtobjs.STOR import STOR
+		from ..resources.mgmtobjs.STORAnnc import STORAnnc
 
 		L.isDebug and L.logDebug('Initializing resource factory, resources and type mappings')
 
@@ -240,6 +242,8 @@ class Factory(metaclass=Singleton):
 			ResourceTypes.NYCFCAnnc		: (NYCFCAnnc,	lambda dct, tySN, create : NYCFCAnnc(dct, create=create)),
 			ResourceTypes.RBO			: (RBO,			lambda dct, tySN, create : RBO(dct, create=create)),
 			ResourceTypes.RBOAnnc		: (RBOAnnc,		lambda dct, tySN, create : RBOAnnc(dct, create=create)),
+			ResourceTypes.STOR			: (STOR,		lambda dct, tySN, create : STOR(dct, create=create)),
+			ResourceTypes.STORAnnc		: (STORAnnc,	lambda dct, tySN, create : STORAnnc(dct, create=create)),
 			ResourceTypes.SWR			: (SWR,			lambda dct, tySN, create : SWR(dct, create=create)),
 			ResourceTypes.SWRAnnc		: (SWRAnnc,		lambda dct, tySN, create : SWRAnnc(dct, create=create)),
 			ResourceTypes.WIFIC			: (WIFIC,		lambda dct, tySN, create : WIFIC(dct, create=create)),
@@ -376,6 +380,21 @@ class Factory(metaclass=Singleton):
 		]
 		Types._resourceTypesVirtualResourcesNames = list(set(Types._resourceTypesVirtualResourcesNames))	# unique names
 
+
+		# A list of management specialization types
+		Types._resourceTypesMgmtObjSpecializationNames = [
+			d.typeName
+			for d in resourceTypeDetails.values()
+			if d.isMgmtSpecialization
+		]
+
+		# A list of management specialization resource types
+		Types._resourceTypesMgmtObjSpecializations = [
+			t
+			for t, d in resourceTypeDetails.items()
+			if d.isMgmtSpecialization
+		]
+
 		# A mapping of resource types to their type shortnames
 		Types._resourceTypesNames = {
 			t : d.typeName
@@ -414,7 +433,7 @@ class Factory(metaclass=Singleton):
 		Types._resourceTypesIsNotificationEntity = [ 
 			t
 			for t, d in resourceTypeDetails.items()
-			if d.isNotificationEntity
+			if d.isNotifiable
 		]
 
 		# A list of resource types that either latest or oldest resources
@@ -498,16 +517,20 @@ class Factory(metaclass=Singleton):
 		factory:FactoryCallableT = None
 
 		match typ:
+			
 			case ResourceTypes.MGMTOBJ:
 				# mgd = resDict['mgd'] if 'mgd' in resDict else None		# Identify mdg in <mgmtObj>
 				factory = ResourceTypes(resDict['mgd']).resourceFactory()
+			
 			case ResourceTypes.MGMTOBJAnnc:
 				# mgd = resDict['mgd'] if 'mgd' in resDict else None		# Identify mdg in <mgmtObj>
 				factory = ResourceTypes(resDict['mgd']).announced().resourceFactory()
+
 			case ResourceTypes.FCNT | ResourceTypes.FCNTAnnc:
 				if template:
 					typeShortname = 'NS:TYPE'	# Set a default type for FCNT resources
 				factory = typ.resourceFactory()
+			
 			case _:
 				factory = typ.resourceFactory()
 		

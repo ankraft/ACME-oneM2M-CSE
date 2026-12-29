@@ -10,17 +10,17 @@
 
 # The following import allows to use "Resource" inside a method typing definition
 from __future__ import annotations
-from typing import Any, Callable, cast, Optional, List, Tuple, TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING, Iterable, Tuple, Callable, Any, cast
 
 from copy import deepcopy
 
 from ..etc.Types import ResourceTypes, Result, NotificationEventType, CSERequest, JSON, BasicType, Operation
 from ..etc.Constants import Constants
-from ..etc.ResponseStatusCodes import ResponseException, BAD_REQUEST, INTERNAL_SERVER_ERROR
+from ..etc.ResponseStatusCodes import NOT_FOUND, ResponseException, BAD_REQUEST, INTERNAL_SERVER_ERROR
 from ..etc.RequestUtils import removeNoneValuesFromDict
 from ..etc.IDUtils import isValidID, uniqueRI, uniqueRN
 from ..etc.DateUtils import getResourceDate
-from ..etc.ACMEUtils import isUniqueRI
+from ..etc.ACMEUtils import isUniqueRI, replaceDashInID
 from ..etc.JSONUtils import resourceDiff
 from ..etc.Utils import normalizeURL
 from ..helpers.TextTools import findXPath, setXPath
@@ -177,7 +177,7 @@ class Resource(object):
 		self.dict = removeNoneValuesFromDict(self.dict, ['cr'])	# allow the cr attribute to stay in the dictionary. It will be handled with in the RegistrationManager
 
 
-	def activate(self, parentResource:Resource, originator:str) -> None:
+	def activate(self, parentResource:Resource, originator:str, request: Optional[CSERequest] = None) -> None:
 		"""	This method is called to activate a resource, usually in a CREATE request.
 
 			This is not always the case, e.g. when a resource object is just used temporarly.
@@ -188,6 +188,7 @@ class Resource(object):
 			Args:
 				parentResource: The resource's parent resource.
 				originator: The request's originator.
+				request: The CSERequest object. This is only be present in a real CREATE request.
 
 			Raises:
 				`BAD_REQUEST`: In case of an invalid attribute.
@@ -213,7 +214,14 @@ class Resource(object):
 											  self.ty, 
 											  self._attributes, 
 											  createdInternally=self.isCreatedInternally(), 
-											  isAnnounced=self.isAnnounced())
+											  isAnnounced=self.isAnnounced(),
+											  rvi=request.rvi if request else None)	# type:ignore[arg-type]
+
+		# Cleanup some identfiers
+		if self.acpi:
+			self.setAttribute('acpi', [replaceDashInID(a) for a in self.acpi], overwrite=True)
+		if self.daci:
+			self.setAttribute('daci', [replaceDashInID(a) for a in self.daci], overwrite=True)
 
 		# validate the resource logic
 		self.validate(originator, parentResource=parentResource)
@@ -267,7 +275,7 @@ class Resource(object):
 				originator: The requests originator that let to the deletion of the resource.
 				parentResource: The resource's parent resource.
 		"""
-		L.isDebug and L.logDebug(f'Deactivating and removing sub-resources for: {self.ri}')
+		L.isDebug and L.logDebug(f'Deactivating and removing child-resources for: {self.ri}')
 		# First check notification because the subscription will be removed
 		# when the subresources are removed
 		self.notificationManager.checkSubscriptions(self, 
@@ -275,7 +283,7 @@ class Resource(object):
 													originator)
 		self.notificationManager.checkOperationSubscription(self, Operation.DELETE, originator)
 		
-		# Remove directChildResources. Don't do checks (e.g. subscriptions) for the sub-resources
+		# Remove directChildResources. Don't do checks (e.g. subscriptions) for the child-resources
 		self.dispatcher.deleteChildResources(self, originator, doDeleteCheck=False)
 		
 		# Removal of a deleted resource from group(s) is done 
@@ -284,7 +292,8 @@ class Resource(object):
 
 	def update(self, dct: Optional[JSON] = None, 
 					 originator: Optional[str] = None, 
-					 doValidateAttributes: Optional[bool] = True) -> None:
+					 doValidateAttributes: Optional[bool] = True,
+					 request: Optional[CSERequest] = None) -> None:
 		"""	Update, add or remove resource attributes.
 
 			A subscription check for update is performed.
@@ -298,6 +307,7 @@ class Resource(object):
 				dct: An optional JSON dictionary with the attributes to be updated.
 				originator: The optional requests originator that let to the update of the resource.
 				doValidateAttributes: If *True* optionally call the resource's `validate()` method.
+				request: The CSERequest object. This is only be present in a real UPDATE request.
 
 			Raises:
 				`CONTENTS_UNACCEPTABLE`: In case of a resource mismatch.
@@ -308,7 +318,7 @@ class Resource(object):
 
 		updatedAttributes:dict[str, Any] = None
 		if dct:
-			self.validator.validateResourceUpdate(self, dct, doValidateAttributes)
+			self.validator.validateResourceUpdate(self, dct, doValidateAttributes, request)
 			# if self.typeShortname not in dct and self.ty not in [ResourceTypes.FCNTAnnc]:	# Don't check announced versions of announced FCNT
 			# 	L.isWarn and L.logWarn("Update type doesn't match target")
 			# 	raise CONTENTS_UNACCEPTABLE('resource types mismatch')
@@ -586,7 +596,7 @@ class Resource(object):
 					 update:Optional[bool] = False, 
 					 noACP:Optional[bool] = False,
 					 sort:bool = False) -> JSON:
-		"""	Get the JSON resource representation.
+		"""	Get the JSON resource representation. This is a deep copy of the resource's attributes.
 		
 			Args:
 				embedded: Optional indicator whether the resource should be embedded in another resource structure. In this case it is *not* embedded in its own "domain:name" structure.
@@ -594,7 +604,7 @@ class Resource(object):
 				noACP: Optional indicator whether the *acpi* attribute shall be included in the result.
 			
 			Return:
-				A `JSON` object with the resource representation.
+				A deepcopied `JSON` object with the resource representation.
 		"""
 		# remove (from a copy) all internal attributes before printing
 		dct = { k:deepcopy(v) for k,v in self.dict.items() 				# Copy k:v to the new dictionary, ...
@@ -820,7 +830,25 @@ class Resource(object):
 				if key in _dct:
 					del _dct[key]
 		return _dct
-	
+
+
+	def attributeNames(self, includingInternal:bool = False) -> list[str]:
+		""" Get the names of all attributes of the resource, without copying their values.
+
+			This is a cheap alternative to ``getAttributes().keys()`` for callers that only
+			need the attribute names (eg. to iterate and conditionally delete some of them) -
+			it avoids the deep copy of every attribute's value that `getAttributes()` makes.
+
+			Args:
+				includingInternal: Optional indicator whether internal attributes shall be included.
+
+			Return:
+				A list of attribute names.
+		"""
+		if includingInternal:
+			return list(self.dict.keys())
+		return [ key for key in self.dict.keys() if key not in internalAttributes ]
+
 
 	def getFinalResourceAttribute(self, key:str, dct:Optional[JSON]) -> Any:
 		"""	Determine and return the final value of an attribute during an update.
@@ -927,8 +955,12 @@ class Resource(object):
 				self[attributeName] = normalizeURL(uris)
 
 
-	def _checkAndFixACPIreferences(self, acpi:list[str]) -> List[str]:
+	def _checkAndFixACPIreferences(self, acpi:list[str]) -> list[str]:
 		""" Check whether a referenced `ACP` resoure exists, and if yes, change the ID in the list to CSE relative unstructured format.
+
+			If the referenced `ACP` resource is hosted on another, remote CSE, then the ID is instead
+			kept in its cross-CSE-addressable (SP-relative or absolute) form, since the bare, unstructured
+			ri is only meaningful on the CSE that actually hosts the resource.
 
 			Args:
 				acpi: List if resource IDs to `ACP` resources.
@@ -937,7 +969,7 @@ class Resource(object):
 				If fully successful (ie. all `ACP` resources exist), then a new list with all IDs converted is returned.
 		"""
 
-		newACPIList:List[str] = []
+		newACPIList:list[str] = []
 		for ri in acpi:
 			if not self.importer.isImporting:
 				try:
@@ -945,9 +977,14 @@ class Resource(object):
 				except ResponseException as e:
 					raise BAD_REQUEST(L.logDebug(f'Referenced <ACP> resource not found: {ri} : {e.dbg}'))
 
-					# TODO CHECK TYPE + TEST
+				# Check that the referenced resource is actually an ACP or ACPAnnc resource
+				if acp.ty not in [ResourceTypes.ACP, ResourceTypes.ACPAnnc]:
+					raise BAD_REQUEST(L.logDebug(f'Referenced resource is not an <ACP> resource: {ri} (ty: {acp.ty})'))
 
-				newACPIList.append(acp.ri)
+				if remoteID := acp[Constants.attrRemoteID]:
+					newACPIList.append(remoteID)
+				else:
+					newACPIList.append(acp.ri)
 			else:
 				newACPIList.append(ri)
 		return newACPIList
@@ -1033,6 +1070,16 @@ class Resource(object):
 		resource = self.storage.retrieveResource(ri = self.ri)
 		self.dict = resource.dict
 		return self
+
+
+	def dbExists(self) -> bool:
+		"""	Check if the resource exists in the database.
+
+			Return:
+				True if the resource exists, False otherwise.
+		"""
+		return self.storage.hasResource(ri=self.ri)
+
 
 	#########################################################################
 	#
@@ -1163,7 +1210,7 @@ class Resource(object):
 			Return:
 				The current originator.
 		"""
-		if (cstn := self.custn) is not None:
+		if (cstn := self.cstn) is not None:
 			return cstn
 		return self.getOriginator()
 
@@ -1330,16 +1377,19 @@ class Resource(object):
 #	Internal helper functions
 #
 
-def addToInternalAttributes(name:str) -> None:
+def addToInternalAttributes(name:str|Iterable[str]) -> None:
 	"""	Add a *name* to the names of internal attributes. 
 	
 		*name* is only added if	it is not already present.
 
 		Args:
-			name: Attribute name to add.
+			name: Attribute name to add. If an iterable of names is provided, then all names are added.
 	"""
-	if name not in internalAttributes:
-		internalAttributes.append(name)
+	if isinstance(name, str):
+		name = (name,)
+	for n in name:
+		if n not in internalAttributes:
+			internalAttributes.append(n)
 
 
 def isInternalAttribute(name:str) -> bool:

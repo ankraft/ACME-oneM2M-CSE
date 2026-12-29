@@ -11,17 +11,18 @@
 """
 
 import os, re, sys
-if sys.version_info < (3, 11):
-	print('Python version >= 3.11 is required')
+if sys.version_info < (3, 12):
+	print('Python version >= 3.12 is required')
 	quit(1)
 
 import argparse
 # parent = pathlib.Path(os.path.abspath(os.path.dirname(__file__))).parent
 # # sys.path.append(f'{parent}/acme')
 try:
-	from .etc.Constants import Constants as C
+	from .etc.Constants import Constants as C, RuntimeConstants as RC
 	from .runtime import CSE
 	from rich.console import Console
+	RC.isDebugMode = 'ACME_DEBUG' in os.environ	# Set debug mode if the environment variable is set
 except ImportError as e:
 	# Raise the exception when in debug mode
 	if 'ACME_DEBUG' in os.environ:
@@ -46,7 +47,7 @@ except ImportError as e:
 
 					# Ask if the user wants to start ACME
 					if input('\nDo you want to start ACME now? [Y/n] ') in ['y', 'Y', '']:
-						os.system(f'{sys.executable} -m acme {" ".join(sys.argv[1:])}')
+						os.system(f'{sys.executable} -m acmecse {" ".join(sys.argv[1:])}')
 
 			except Exception as e2:
 				print(f'\nError during installation: {e2}\n')
